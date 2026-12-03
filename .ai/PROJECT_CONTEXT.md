@@ -8,6 +8,10 @@
 
 ## Текущее состояние
 
+Текущий локальный срез — [TASK-151](../docs/tasks/TASK-151-RETRY-DRAFT-DISCOVERY.md),
+повторная загрузка списка черновиков в выбранной Configuration. Статус
+`In Progress`. Актуальный gate определяется по Recovery Evidence Envelope.
+
 [TASK-150 — Защита Studio при недоступности открытого Draft](../docs/tasks/TASK-150-STUDIO-STALE-DRAFT-PROTECTION.md)
 опубликована через [PR #160](https://github.com/dsdred/universal-websocket-platform/pull/160),
 merge `67b74d7760188a073d139a339fef38a7975069a5`.

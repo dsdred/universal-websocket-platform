@@ -648,6 +648,111 @@ async function editHost(app, value = "localhost") {
   app.nodes["listener-host"].value = value;
   await app.nodes["listener-host"].fire("input");
 }
+test("retry restores the Draft list after HTTP 503 without reselecting parents or writing", async () => {
+  const versions = `${base}/1/configurations/2/versions`;
+  const retryResponse = deferred();
+  let attempts = 0;
+  const app = start((url, options) => url === versions
+    ? (++attempts === 1 ? reply({}, 503) : retryResponse.promise)
+    : routes(url, options));
+  await app.select("creation-mode", "existing-draft");
+  await app.select("existing-workspace", "1");
+  await app.select("existing-configuration", "2");
+
+  const { nodes, requests, document } = app;
+  const retry = nodes["reload-draft"];
+  assert.equal(retry.textContent, "Retry Draft list");
+  assert.equal(retry.disabled, false);
+  assert.match(nodes["draft-status"].textContent, /Use Retry Draft list/);
+  document.activeElement = retry;
+  const pending = retry.fire("click");
+  assert.equal(retry.attributes["aria-disabled"], "true");
+  await retry.fire("click");
+  assert.equal(attempts, 2);
+
+  retryResponse.resolve(reply([version(), version("Published", { id: 8, number: 2 })]));
+  await pending;
+  assert.equal(nodes["existing-workspace"].value, "1");
+  assert.equal(nodes["existing-configuration"].value, "2");
+  assert.deepEqual(nodes["existing-draft"].children.map(({ value }) => value), ["", "3"]);
+  assert.equal(nodes["existing-draft"].value, "");
+  assert.equal(nodes["existing-draft"].focused, true);
+  assert.equal(retry.textContent, "Reload Draft");
+  assert.equal(retry.disabled, true);
+  assert.deepEqual(requests.map(({ url, options }) => [url, options.method]), [
+    [base, "GET"], [`${base}/1/configurations`, "GET"], [versions, "GET"], [versions, "GET"],
+  ]);
+});
+
+test("Russian Draft discovery stays retryable after network failures and reports an empty result", async () => {
+  const versions = `${base}/1/configurations/2/versions`;
+  let attempts = 0;
+  const app = start((url, options) => {
+    if (url !== versions) return routes(url, options);
+    if (++attempts < 3) throw new TypeError("fetch failed");
+    return reply([]);
+  }, new Map([["uwp-control-language", "ru"]]));
+  await app.select("creation-mode", "existing-draft");
+  await app.select("existing-workspace", "1");
+  await app.select("existing-configuration", "2");
+
+  const retry = app.nodes["reload-draft"];
+  app.document.activeElement = retry;
+  assert.equal(retry.textContent, "Повторить загрузку списка черновиков");
+  await retry.fire("click");
+  assert.equal(retry.disabled, false);
+  assert.equal(retry.attributes["aria-disabled"], undefined);
+  assert.match(app.nodes["draft-status"].textContent, /Не удалось загрузить список черновиков/);
+  await retry.fire("click");
+
+  assert.equal(app.nodes["existing-configuration"].value, "2");
+  assert.equal(app.nodes["draft-status"].textContent, "В этой конфигурации нет черновиков.");
+  assert.equal(app.nodes["flow-status"].focused, true);
+  assert.equal(app.nodes["submit-button"].disabled, true);
+  assert.equal(app.nodes["publish-draft"].disabled, true);
+  assert.equal(attempts, 3);
+  assert.ok(app.requests.every(({ options }) => options.method === "GET"));
+});
+
+test("switching Configuration during retry discards a late response from the old scope", async () => {
+  const configs = `${base}/1/configurations`;
+  const oldVersions = `${configs}/2/versions`;
+  const newVersions = `${configs}/5/versions`;
+  const oldRetry = deferred();
+  let oldRequests = 0;
+  const app = start((url, options) => {
+    if (url === configs) return reply([{ id: 2, workspaceId: 1, name: "Old" }, { id: 5, workspaceId: 1, name: "New" }]);
+    if (url === oldVersions) return ++oldRequests === 1 ? reply({}, 503) : oldRetry.promise;
+    if (url === newVersions) return reply([version("Draft", { id: 9, configurationId: 5 })]);
+    return routes(url, options);
+  });
+  await app.select("creation-mode", "existing-draft");
+  await app.select("existing-workspace", "1");
+  await app.select("existing-configuration", "2");
+
+  const { nodes, requests, document } = app;
+  const pending = nodes["reload-draft"].fire("click");
+  const oldRequest = requests.at(-1);
+  assert.equal(nodes["existing-configuration"].disabled, false);
+  document.activeElement = nodes["existing-configuration"];
+  await app.select("existing-configuration", "5");
+  await app.select("existing-draft", "9");
+  await editHost(app);
+  const localHost = nodes["listener-host"].value;
+  assert.equal(nodes["submit-button"].disabled, false);
+  assert.equal(oldRequest.options.signal.aborted, true);
+  oldRetry.resolve(reply([version()]));
+  await pending;
+
+  assert.equal(nodes["existing-configuration"].value, "5");
+  assert.equal(nodes["existing-draft"].value, "9");
+  assert.deepEqual(nodes["existing-draft"].children.map(({ value }) => value), ["", "9"]);
+  assert.equal(nodes["listener-host"].value, localHost);
+  assert.equal(nodes["submit-button"].disabled, false);
+  assert.equal(nodes["existing-draft"].focused, undefined);
+  assert.ok(requests.every(({ options }) => options.method === "GET"));
+});
+
 test("editor lists only Drafts and fresh-opens selected ID using GET without mutations", async () => {
   const app = start(editorRoutes); await editor(app);
   assert.deepEqual(app.nodes["existing-draft"].children.map((n) => n.textContent), ["Select a Draft", "Draft v1 (#3)", "Draft v4 (#6)"]);

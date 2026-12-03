@@ -29,6 +29,7 @@ const controls = [mode, workspaceChoice, configurationChoice, $("reload-lists"),
   ...timeoutFields.map(({ input }) => input), submitButton];
 let busy = false, locked = false, loading = false, listGeneration = 0, listController;
 let workspaces = new Map(), configurations = new Map(), drafts = new Map();
+let draftDiscoveryFailed = false;
 let createdDraft = null;
 let openedDraft = null, saveUnknown = false;
 let staleDraft = null;
@@ -304,6 +305,7 @@ document.addEventListener("click", (event) => {
 function draftStatus(copy) { show($("draft-status"), copy); }
 function clearDrafts() {
   drafts = new Map(); openedDraft = null; saveUnknown = false;
+  draftDiscoveryFailed = false;
   staleDraft = null;
   publishNeedsReload = false;
   editorSection = "listener"; sectionChoice.value = editorSection;
@@ -358,11 +360,14 @@ function syncControls() {
   openCreatedDraftButton.disabled = busy;
   startAnotherButton.disabled = busy;
   workspaceChoice.disabled ||= loading || workspaces.size === 0;
-  configurationChoice.disabled ||= loading || configurations.size === 0;
+  configurationChoice.disabled ||= (loading && !draftDiscoveryFailed) || configurations.size === 0;
   submitButton.disabled ||= loading;
   draftChoice.disabled = busy || locked || loading || !!publicationRecovery || drafts.size === 0;
-  reloadDraftButton.disabled = busy || locked || loading || (!openedDraft && !publicationRecovery);
-  show(reloadDraftButton, publicationRecovery ? "Refresh versions" : "Reload Draft");
+  reloadDraftButton.disabled = busy || locked || (loading && !draftDiscoveryFailed) ||
+    (!openedDraft && !publicationRecovery && !draftDiscoveryFailed);
+  if (loading && draftDiscoveryFailed) reloadDraftButton.setAttribute("aria-disabled", "true");
+  else reloadDraftButton.removeAttribute("aria-disabled");
+  show(reloadDraftButton, publicationRecovery ? "Refresh versions" : draftDiscoveryFailed ? "Retry Draft list" : "Reload Draft");
   publishButton.disabled = !!pendingConfirmation || !canPublish(openedDraft);
   sectionChoice.disabled ||= loading || !openedDraft;
   $("timeout-fields").hidden = !editing() || editorSection !== "timeouts";
@@ -714,6 +719,8 @@ openCreatedDraftButton.addEventListener("click", async () => {
 });
 
 async function loadDrafts(versionID) {
+  const discovering = versionID === undefined;
+  const retrying = discovering && draftDiscoveryFailed;
   const target = openedDraft?.id === versionID ? openedDraft : null;
   invalidateLists();
   const generation = listGeneration;
@@ -741,6 +748,10 @@ async function loadDrafts(versionID) {
       throw new LocalError("Selected Draft is no longer available. Local edits are retained.");
     }
     applyDraftList(versions, scope, selected);
+    if (retrying) {
+      draftDiscoveryFailed = false;
+      setStatus("Draft list loaded.");
+    }
     if (selected) {
       clearResult();
       setStatus("Draft opened without creating or publishing a version.");
@@ -752,11 +763,22 @@ async function loadDrafts(versionID) {
       statusOutput.focus();
       return;
     }
+    if (discovering) {
+      draftDiscoveryFailed = true;
+      draftStatus("Could not load the Draft list. Use Retry Draft list to try again.");
+      setStatus(error instanceof RequestError ? error.copy : "Could not load the Draft list.", "error");
+      return;
+    }
     if (!staleDraft) draftStatus("Drafts unavailable or invalid. Local edits are retained. Reload to try again.");
     setStatus(error instanceof RequestError ? error.copy : "Could not open Drafts. Check the selection and reload.", "error");
   } finally {
     clearTimeout(timer);
-    if (generation === listGeneration) { loading = false; syncControls(); }
+    if (generation === listGeneration) {
+      const restoreFocus = retrying && !draftDiscoveryFailed && document.activeElement === reloadDraftButton;
+      loading = false;
+      syncControls();
+      if (restoreFocus) (draftChoice.disabled ? statusOutput : draftChoice).focus();
+    }
   }
 }
 guardChoice(draftChoice, () => {
@@ -771,6 +793,7 @@ reloadDraftButton.addEventListener("click", async (event) => {
     finally { busy = false; syncControls(); statusOutput.focus(); }
     return;
   }
+  if (draftDiscoveryFailed) return loadDrafts();
   if (!openedDraft) return;
   if (staleDraft) return loadDrafts(openedDraft.id);
   return requestAction(event.currentTarget, () => loadDrafts(openedDraft.id),
