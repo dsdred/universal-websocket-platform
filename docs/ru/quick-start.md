@@ -113,6 +113,8 @@ archive и Runtime management остаются недоступными.
 1. Выберите **Edit existing Draft** в Studio.
 2. Выберите существующие Workspace и Configuration. Список предлагает только
    их Draft; выбор Draft открывает его через новое чтение, без создания версии.
+   При ошибке нажмите **Повторить загрузку списка черновиков**. Studio сохраняет
+   выбранные Workspace и Configuration и повторяет только чтение списка.
 3. Выберите **Listener address** для host/port и **Save listener** или **Timeouts**
    для четырёх значений в секундах и **Save timeouts**. Handshake/write допускают
    целые 1–300, read/idle — целые 0–86400 (ноль отключает соответствующий timeout).

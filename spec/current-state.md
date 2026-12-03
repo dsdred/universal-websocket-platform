@@ -1,5 +1,10 @@
 # Текущее состояние
 
+В рабочем срезе [TASK-151](../docs/tasks/TASK-151-RETRY-DRAFT-DISCOVERY.md)
+Studio повторяет чтение списка черновиков после ошибки, сохраняя выбранные
+Workspace и Configuration. Повтор выполняется по запросу пользователя и
+не отправляет мутаций. Актуальный gate определяется по Recovery Evidence Envelope.
+
 [TASK-150](../docs/tasks/TASK-150-STUDIO-STALE-DRAFT-PROTECTION.md) опубликована через
 [PR #160](https://github.com/dsdred/universal-websocket-platform/pull/160).
 Studio блокирует Save и Publish после подтверждённой недоступности открытого

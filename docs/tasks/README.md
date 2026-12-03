@@ -1,5 +1,8 @@
 # Task Records
 
+[TASK-151 — Повторная загрузка списка черновиков Studio](TASK-151-RETRY-DRAFT-DISCOVERY.md)
+— `In Progress`. Актуальный gate определяется по Recovery Evidence Envelope.
+
 [TASK-150 — Защита Studio при недоступности открытого Draft](TASK-150-STUDIO-STALE-DRAFT-PROTECTION.md)
 опубликована через [PR #160](https://github.com/dsdred/universal-websocket-platform/pull/160).
 [Owner Acceptance — Accepted](TASK-150-STUDIO-STALE-DRAFT-PROTECTION.md#owner-acceptance-closure).

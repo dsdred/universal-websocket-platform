@@ -113,6 +113,8 @@ archive and Runtime management remain unavailable.
 1. Choose **Edit existing Draft** in Studio.
 2. Select the existing Workspace and Configuration. Only its Draft versions are
    offered; choosing a Draft opens it through a fresh read, without creating one.
+   If the Draft list fails to load, choose **Retry Draft list**. Studio keeps the
+   selected Workspace and Configuration and repeats only the list read.
 3. Choose **Listener address** to edit host/port and **Save listener**, or choose
    **Timeouts** to edit all four second values and **Save timeouts**. Handshake
    and write accept whole numbers 1–300; read and idle accept 0–86400 (zero
