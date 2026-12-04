@@ -1,9 +1,15 @@
 # Текущее состояние
 
-В рабочем срезе [TASK-151](../docs/tasks/TASK-151-RETRY-DRAFT-DISCOVERY.md)
+[TASK-151](../docs/tasks/TASK-151-RETRY-DRAFT-DISCOVERY.md) опубликована через
+[PR #162](https://github.com/dsdred/universal-websocket-platform/pull/162).
 Studio повторяет чтение списка черновиков после ошибки, сохраняя выбранные
 Workspace и Configuration. Повтор выполняется по запросу пользователя и
-не отправляет мутаций. Актуальный gate определяется по Recovery Evidence Envelope.
+не отправляет мутаций.
+[Owner Acceptance — Accepted](../docs/tasks/TASK-151-RETRY-DRAFT-DISCOVERY.md#owner-acceptance-closure).
+Ручная проверка подтвердила восстановление после HTTP 503 и сохранение
+несохранённого порта при Reload архивированного черновика. Браузер отменил
+предыдущий запрос при смене Configuration, поэтому ручная проверка не
+охватывала фактическую доставку его позднего ответа.
 
 [TASK-150](../docs/tasks/TASK-150-STUDIO-STALE-DRAFT-PROTECTION.md) опубликована через
 [PR #160](https://github.com/dsdred/universal-websocket-platform/pull/160).
