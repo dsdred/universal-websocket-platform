@@ -1,10 +1,12 @@
 # Текущее состояние
 
-[TASK-152](../docs/tasks/TASK-152-STUDIO-DRAFT-RECOVERY.md) — Phase 2.
-В рабочем срезе Studio может проверить текущее состояние известной версии
-после ошибки финального Publish и открыть её, если она всё ещё Draft.
-Восстановление выполняет только чтения. Срез B отложен. Актуальный gate
-определяется по Recovery Evidence Envelope.
+[TASK-152](../docs/tasks/TASK-152-STUDIO-DRAFT-RECOVERY.md) — срез A опубликован через [PR #164](https://github.com/dsdred/universal-websocket-platform/pull/164),
+merge `26330795338deb2dd59fc1e821c282f4c299545e`.
+[Owner Acceptance — Accepted](../docs/tasks/TASK-152-STUDIO-DRAFT-RECOVERY.md#owner-acceptance-closure).
+После ошибки финального Publish Studio читает состояние точной версии и
+открывает её по явному действию, если версия всё ещё Draft. Восстановление
+выполняет только чтения. Срез B отложен.
+Документационное закрытие — `In Progress`. Актуальный gate определяется по Recovery Evidence Envelope.
 
 [TASK-151](../docs/tasks/TASK-151-RETRY-DRAFT-DISCOVERY.md) опубликована через
 [PR #162](https://github.com/dsdred/universal-websocket-platform/pull/162).
