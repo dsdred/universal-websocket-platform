@@ -1,5 +1,9 @@
 # Task Records
 
+[TASK-152 — Восстановление Draft после сбоя создания или публикации](TASK-152-STUDIO-DRAFT-RECOVERY.md)
+— `In Progress`, Phase 2, восстановление после финального Publish. Срез B
+отложен. Актуальный gate определяется по Recovery Evidence Envelope.
+
 [TASK-151 — Повторная загрузка списка черновиков Studio](TASK-151-RETRY-DRAFT-DISCOVERY.md)
 опубликована через [PR #162](https://github.com/dsdred/universal-websocket-platform/pull/162).
 [Owner Acceptance — Accepted](TASK-151-RETRY-DRAFT-DISCOVERY.md#owner-acceptance-closure).

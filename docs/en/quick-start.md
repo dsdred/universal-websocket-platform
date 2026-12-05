@@ -108,6 +108,19 @@ mutations are not automatically retried and earlier created resources may remain
 Existing Draft listener editing is available through the separate action below;
 archive and Runtime management remain unavailable.
 
+### Check a version after Create and publish fails
+
+If the final Publish step fails after Studio has created and configured a Draft,
+select **Check saved version**. Studio keeps the known version identity and your
+form values while it reads that Configuration. The result shows the version’s
+current state separately from the outcome of the Publish request. If the exact
+version is still a Draft, select **Open recovered Draft**. Studio checks its
+identity and state again, then opens the saved settings. An unavailable,
+unverified, or Published version cannot be reopened as a Draft.
+
+These actions only read data. To publish an opened Draft later, use the normal
+**Publish Draft** action and confirm it separately.
+
 ## Open and save an existing Draft
 
 1. Choose **Edit existing Draft** in Studio.

@@ -21,6 +21,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- Studio can check and reopen the exact saved Draft after the final Publish step
+  in Create and publish fails. Recovery uses read-only requests.
 - Configuration Studio can retry a failed Draft list read while keeping the
   selected Workspace and Configuration.
 - Configuration Studio keeps local edits visible and blocks Save and Publish

@@ -21,6 +21,7 @@ const publishButton = $("publish-draft"), reloadDraftButton = $("reload-draft");
 const statusOutput = $("flow-status");
 const result = $("result");
 const openCreatedDraftButton = $("open-created-draft"), startAnotherButton = $("start-another");
+const checkVersionButton = $("check-saved-version");
 const resultState = $("result-state");
 const resultVersion = $("result-version");
 const resultURL = $("result-url");
@@ -31,6 +32,7 @@ let busy = false, locked = false, loading = false, listGeneration = 0, listContr
 let workspaces = new Map(), configurations = new Map(), drafts = new Map();
 let draftDiscoveryFailed = false;
 let createdDraft = null;
+let createPublishRecovery = null, createPublishRead = null;
 let openedDraft = null, saveUnknown = false;
 let staleDraft = null;
 let publishNeedsReload = false, publicationRecovery = null;
@@ -339,7 +341,12 @@ function selectedID(select, items) {
 }
 function clearResult() {
   createdDraft = null;
+  createPublishRecovery = null;
+  createPublishRead?.abort();
+  createPublishRead = null;
+  checkVersionButton.hidden = true;
   openCreatedDraftButton.hidden = true;
+  show(openCreatedDraftButton, "Open created Draft");
   result.hidden = true;
   show(resultState, "");
   resultVersion.textContent = resultURL.textContent = "";
@@ -357,7 +364,11 @@ function clearConfigurations() {
 }
 function syncControls() {
   for (const control of controls) control.disabled = busy || locked || !!publicationRecovery;
-  openCreatedDraftButton.disabled = busy;
+  for (const button of [checkVersionButton, openCreatedDraftButton]) {
+    button.disabled = busy;
+    if (createPublishRead) button.setAttribute("aria-disabled", "true");
+    else button.removeAttribute("aria-disabled");
+  }
   startAnotherButton.disabled = busy;
   workspaceChoice.disabled ||= loading || workspaces.size === 0;
   configurationChoice.disabled ||= (loading && !draftDiscoveryFailed) || configurations.size === 0;
@@ -596,9 +607,25 @@ async function runFlow(values) {
   versionResponse(updated, configurationID, "Draft", versionID);
   if (!updated.listener || updated.listener.host !== values.listenerHost || updated.listener.port !== values.listenerPort || !updated.listener.tls || updated.listener.tls.enabled !== false) throw new LocalError("Unexpected listener response.");
   setStatus("Publishing draft…");
-  const published = await requestJSON(`/api/v1/workspaces/${workspaceID}/configurations/${configurationID}/versions/${versionID}/publish`, "POST", 200, {});
-  versionResponse(published, configurationID, "Published", versionID);
-  showVersion(published, true);
+  const createdAt = validCreationTime(draft.createdAt) ? draft.createdAt : null;
+  try {
+    const published = await requestJSON(`/api/v1/workspaces/${workspaceID}/configurations/${configurationID}/versions/${versionID}/publish`, "POST", 200, {});
+    versionResponse(published, configurationID, "Published", versionID);
+    if (published.number !== draft.number || (createdAt && published.createdAt !== createdAt)) {
+      throw new LocalError("Unexpected version response or scope.");
+    }
+    showVersion(published, true);
+  } catch (error) {
+    if (createdAt) {
+      const unavailable = rejectedDraft(error, "version_not_publishable");
+      createPublishRecovery = {
+        workspaceID, configurationID, versionID, number: draft.number, createdAt,
+        unavailable: !!unavailable, rejected: !!unavailable || (error instanceof RequestError && error.status === 400),
+        canOpen: false,
+      };
+    }
+    throw error;
+  }
 }
 function validCreationTime(value) {
   if (typeof value !== "string" ||
@@ -686,7 +713,107 @@ function applyDraftList(versions, scope, selected = null) {
   rememberChoices();
 }
 
+function openDraftEditor(versions, target, selected) {
+  mode.value = "existing-draft";
+  workspaceChoice.value = String(target.workspaceID);
+  configurationChoice.value = String(target.configurationID);
+  showModeFields();
+  applyDraftList(versions, target, selected);
+  clearResult();
+  locked = false;
+  startAnotherButton.hidden = true;
+  setStatus("Draft opened without creating or publishing a version.");
+}
+
+function showCreatePublishRecovery(state) {
+  const recovery = createPublishRecovery;
+  show($("result-heading"), "Version after publication attempt");
+  show(resultState, state);
+  show(resultVersion, message("v{0} (#{1}) · Workspace #{2} · Configuration #{3}",
+    recovery.number, recovery.versionID, recovery.workspaceID, recovery.configurationID));
+  $("result-url-row").hidden = true;
+  $("result-url-warning").hidden = true;
+  checkVersionButton.hidden = false;
+  show(openCreatedDraftButton, "Open recovered Draft");
+  openCreatedDraftButton.hidden = !recovery.canOpen;
+  result.hidden = false;
+}
+
+async function readRecoveryParents(target, signal) {
+  const [workspaceList, configurationList] = await Promise.all([
+    requestJSON("/api/v1/workspaces", "GET", 200, undefined, signal),
+    requestJSON(`/api/v1/workspaces/${target.workspaceID}/configurations`, "GET", 200, undefined, signal),
+  ]);
+  const workspaceItems = resourceList(workspaceList);
+  const configurationItems = resourceList(configurationList, target.workspaceID);
+  if (!workspaceItems.has(target.workspaceID) || !configurationItems.has(target.configurationID)) {
+    throw new LocalError("Unexpected version response or scope.");
+  }
+  return { workspaceItems, configurationItems };
+}
+
+async function checkSavedVersion(open = false) {
+  const recovery = createPublishRecovery;
+  if (!recovery || !locked || busy || loading || pendingConfirmation || createPublishRead ||
+      (open && !recovery.canOpen)) return;
+
+  const controller = new AbortController();
+  const current = () => createPublishRecovery === recovery && createPublishRead === controller;
+  createPublishRead = controller;
+  const timer = setTimeout(() => controller.abort(), 10000);
+  syncControls();
+  setStatus("Checking saved version…");
+  try {
+    const parents = open ? await readRecoveryParents(recovery, controller.signal) : null;
+    if (!current()) return;
+    controller.signal.throwIfAborted();
+    const versions = await readVersions(recovery, controller.signal);
+    if (!current()) return;
+    controller.signal.throwIfAborted();
+    const candidate = versions.get(recovery.versionID);
+    const exact = candidate?.number === recovery.number && candidate.createdAt === recovery.createdAt ? candidate : null;
+    const state = exact?.state || "Unavailable";
+    recovery.unavailable ||= state !== "Draft";
+    recovery.canOpen = !recovery.unavailable;
+    showCreatePublishRecovery(state);
+    if (open && recovery.canOpen && !pendingConfirmation) {
+      workspaces = parents.workspaceItems;
+      configurations = parents.configurationItems;
+      fill(workspaceChoice, workspaces, "Select a Workspace");
+      fill(configurationChoice, configurations, "Select a Configuration");
+      show($("list-status"), "");
+      openDraftEditor(versions, recovery, exact);
+      syncControls();
+      draftChoice.focus();
+      return;
+    }
+    setStatus(message(recovery.rejected
+      ? "Publish was rejected. Current version state: {0}."
+      : "Earlier publish outcome unknown. Current version state: {0}.", message(state)));
+    if (open && !pendingConfirmation) statusOutput.focus();
+  } catch (error) {
+    if (!current()) return;
+    recovery.canOpen = false;
+    const unavailable = missingConfiguration(error);
+    recovery.unavailable ||= unavailable;
+    showCreatePublishRecovery(unavailable ? "Unavailable" : "Unknown");
+    setStatus(unavailable ? "The saved version is unavailable."
+      : "Could not check the saved version. Use Check saved version to try again.", "error");
+    if (open && !pendingConfirmation) statusOutput.focus();
+  } finally {
+    clearTimeout(timer);
+    controller.abort();
+    if (current()) {
+      createPublishRead = null;
+      syncControls();
+    }
+  }
+}
+
+checkVersionButton.addEventListener("click", () => checkSavedVersion());
+
 openCreatedDraftButton.addEventListener("click", async () => {
+  if (createPublishRecovery) return checkSavedVersion(true);
   if (!createdDraft || !locked || busy || loading || pendingConfirmation) return;
   const target = createdDraft;
   busy = true;
@@ -700,15 +827,7 @@ openCreatedDraftButton.addEventListener("click", async () => {
       return;
     }
 
-    mode.value = "existing-draft";
-    workspaceChoice.value = String(target.workspaceID);
-    configurationChoice.value = String(target.configurationID);
-    showModeFields();
-    applyDraftList(versions, target, selected);
-    clearResult();
-    locked = false;
-    startAnotherButton.hidden = true;
-    setStatus("Draft opened without creating or publishing a version.");
+    openDraftEditor(versions, target, selected);
   } catch (_) {
     setStatus("Could not open the created Draft. Try opening it again.", "error");
   } finally {
@@ -1012,6 +1131,12 @@ form.addEventListener("submit", async (event) => {
   let success = false;
   try { await runFlow(values); success = true; }
   catch (error) {
+    if (createPublishRecovery) {
+      showCreatePublishRecovery("Unknown");
+      setStatus(createPublishRecovery.rejected ? "Publish was rejected. Use Check saved version."
+        : "Publish outcome unknown. Use Check saved version.", "error");
+      return;
+    }
     clearResult();
     showListenerRejection(error);
     const reason = error instanceof RequestError ? error.copy : "The request outcome is unknown.";
@@ -1020,14 +1145,25 @@ form.addEventListener("submit", async (event) => {
       : message("{0} Inspect Dashboard before another attempt; resources from earlier steps may remain in memory.", message(reason)), "error");
   } finally {
     busy = false; locked = true; syncControls();
-    show(startAnotherButton, success ? "Start another action" : "I checked Dashboard — start another action");
+    show(startAnotherButton, createPublishRecovery ? "Leave recovery"
+      : success ? "Start another action" : "I checked Dashboard — start another action");
     startAnotherButton.hidden = false;
     if (!success) statusOutput.focus();
     else if (createdDraft) openCreatedDraftButton.focus();
   }
 });
 startAnotherButton.addEventListener("click", (event) => {
-  if (!locked) return;
+  if (!locked || pendingConfirmation || busy) return;
+  if (createPublishRecovery) {
+    return confirmAction(event.currentTarget, () => {
+      locked = false;
+      startAnotherButton.hidden = true;
+      const updated = updateMode();
+      mode.focus();
+      return updated;
+    }, "Leave recovery for this version? Starting a new create action can create another Draft.",
+    "Leave recovery?", "Leave recovery", false, true);
+  }
   return requestAction(event.currentTarget, () => {
     locked = false; startAnotherButton.hidden = true;
     return updateMode();
