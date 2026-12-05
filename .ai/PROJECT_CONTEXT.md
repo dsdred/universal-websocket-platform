@@ -8,6 +8,11 @@
 
 ## Текущее состояние
 
+Текущий локальный срез — [TASK-152](../docs/tasks/TASK-152-STUDIO-DRAFT-RECOVERY.md),
+Phase 2, восстановление известного Draft после финального сбоя Publish.
+Срез B отложен. Статус `In Progress`. Актуальный gate определяется по
+Recovery Evidence Envelope.
+
 [TASK-151 — Повторная загрузка списка черновиков Studio](../docs/tasks/TASK-151-RETRY-DRAFT-DISCOVERY.md)
 опубликована через [PR #162](https://github.com/dsdred/universal-websocket-platform/pull/162),
 merge `5af61b2981017291e80b57487a903c757b0b6f9d`.

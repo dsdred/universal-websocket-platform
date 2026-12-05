@@ -1,5 +1,11 @@
 # Текущее состояние
 
+[TASK-152](../docs/tasks/TASK-152-STUDIO-DRAFT-RECOVERY.md) — Phase 2.
+В рабочем срезе Studio может проверить текущее состояние известной версии
+после ошибки финального Publish и открыть её, если она всё ещё Draft.
+Восстановление выполняет только чтения. Срез B отложен. Актуальный gate
+определяется по Recovery Evidence Envelope.
+
 [TASK-151](../docs/tasks/TASK-151-RETRY-DRAFT-DISCOVERY.md) опубликована через
 [PR #162](https://github.com/dsdred/universal-websocket-platform/pull/162).
 Studio повторяет чтение списка черновиков после ошибки, сохраняя выбранные

@@ -33,10 +33,12 @@ async function settle() { for (let i = 0; i < 8; i++) await new Promise(setImmed
 function start(route, storage = new Map()) {
   const ids = ["studio-confirmation", "confirmation-cancel", "confirmation-accept", "confirmation-title", "confirmation-message", "confirmation-warning", "navigation-toggle", "control-language", "control-language-code", "configuration-form", "creation-mode", "existing-workspace", "existing-configuration", "submit-button", "flow-status", "result", "result-heading", "result-url-warning", "result-state", "result-version", "result-url", "reload-lists", "workspace-name", "configuration-name", "listener-host", "listener-host-error", "listener-port", "listener-port-error", "list-status", "existing-resources", "configuration-choice", "workspace-fields", "configuration-fields", "listener-fields", "result-url-row", "start-another", "existing-draft", "draft-fields", "draft-status", "reload-draft", "publish-draft", "draft-section", "timeout-fields", "timeout-handshake", "timeout-read", "timeout-write", "timeout-idle"];
   ids.push(...timeoutIDs.map((id) => `${id}-error`));
-  ids.push("open-created-draft");
+  ids.push("open-created-draft", "check-saved-version");
   const nodes = Object.fromEntries(ids.map((id) => [id, Object.assign(new Element(), { id })]));
   nodes["open-created-draft"].textContent = "Open created Draft";
   nodes["open-created-draft"].setAttribute("data-i18n", "");
+  nodes["check-saved-version"].textContent = "Check saved version";
+  nodes["check-saved-version"].setAttribute("data-i18n", "");
   Object.assign(nodes["creation-mode"], { value: "new-workspace" });
   nodes["workspace-name"].value = "Workspace"; nodes["configuration-name"].value = "Configuration";
   nodes["listener-host"].value = "127.0.0.1"; nodes["listener-port"].value = "8080";
@@ -392,6 +394,156 @@ test("original new parent flow remains complete and same-origin", async () => {
     assert.equal(options.mode, "same-origin"); assert.equal(options.redirect, "error"); assert.equal(options.cache, "no-store");
   }
 });
+async function failedFinalPublish({ reuseWorkspace = false, response = () => reply({}, 503), locale = "en" } = {}) {
+  const versions = `${base}/1/configurations/2/versions`;
+  const server = {
+    stored: version(),
+    readVersions: () => reply([structuredClone(server.stored)]),
+    publish: response,
+  };
+  const app = start((url, options) => {
+    if (url === versions && options.method === "GET") return server.readVersions();
+    if (url === versions + "/3/listener") {
+      Object.assign(server.stored.listener, JSON.parse(options.body));
+      return reply(structuredClone(server.stored));
+    }
+    if (url === versions + "/3/publish") return server.publish(server.stored);
+    return routes(url, options);
+  }, new Map([["uwp-control-language", locale]]));
+  if (reuseWorkspace) {
+    await app.select("creation-mode", "new-configuration");
+    await app.select("existing-workspace", "1");
+  }
+  app.nodes["listener-port"].value = "8081";
+  await app.submit();
+  return { app, server, versions };
+}
+
+for (const reuseWorkspace of [false, true]) {
+  test(`known Draft recovery reopens the exact Draft read-only (reuse Workspace: ${reuseWorkspace})`, async () => {
+    const {app, server, versions} = await failedFinalPublish({ reuseWorkspace });
+    const {nodes, requests} = app;
+    assert.equal(nodes["result-state"].textContent, "Unknown");
+    assert.match(nodes["result-version"].textContent, /v1 \(#3\).*Workspace #1.*Configuration #2/);
+    assert.equal(nodes["open-created-draft"].hidden, true);
+
+    const before = requests.length;
+    await nodes["check-saved-version"].fire("click");
+    assert.deepEqual(requests.slice(before).map(r => [r.options.method, r.url]), [["GET", versions]]);
+    assert.equal(nodes["result-state"].textContent, "Draft");
+    assert.equal(nodes["listener-port"].value, "8081");
+    assert.equal(nodes["creation-mode"].value, reuseWorkspace ? "new-configuration" : "new-workspace");
+    assert.equal(nodes["existing-workspace"].value, reuseWorkspace ? "1" : "");
+
+    server.stored.listener.port = 8082;
+    await nodes["open-created-draft"].fire("click");
+    assert.equal(nodes["creation-mode"].value, "existing-draft");
+    assert.equal(nodes["existing-workspace"].value, "1");
+    assert.equal(nodes["existing-configuration"].value, "2");
+    assert.equal(nodes["existing-draft"].value, "3");
+    assert.equal(nodes["listener-port"].value, "8082");
+    assert.equal(nodes["existing-draft"].focused, true);
+    assert.ok(requests.slice(before).every(r => r.options.method === "GET"));
+
+    app.navigation.autoConfirm = false;
+    server.publish = draft => { draft.state = "Published"; return reply(structuredClone(draft)); };
+    const publishBefore = requests.length;
+    const pending = nodes["publish-draft"].fire("click");
+    assert.equal(requests.length, publishBefore);
+    await nodes["confirmation-accept"].fire("click");
+    await pending;
+    assert.deepEqual(requests.slice(publishBefore).map(r => r.options.method), ["GET", "POST", "GET"]);
+  });
+}
+
+test("known Draft recovery reports observed Published without claiming the lost POST succeeded in RU", async () => {
+  const {app, server, versions} = await failedFinalPublish({
+    locale: "ru",
+    response: draft => { draft.state = "Published"; throw new TypeError("response lost"); },
+  });
+  const {nodes, requests} = app;
+  assert.equal(nodes["check-saved-version"].textContent, "Проверить сохранённую версию");
+  const before = requests.length;
+  await nodes["check-saved-version"].fire("click");
+  assert.equal(nodes["result-state"].textContent, "Опубликовано");
+  assert.match(nodes["flow-status"].textContent, /неизвестен.*Опубликовано/);
+  assert.equal(nodes["open-created-draft"].hidden, true);
+  await nodes["open-created-draft"].fire("click");
+  assert.deepEqual(requests.slice(before).map(r => [r.options.method, r.url]), [["GET", versions]]);
+  server.stored.state = "Draft";
+  await nodes["check-saved-version"].fire("click");
+  assert.equal(nodes["open-created-draft"].hidden, true);
+});
+
+for (const [label, change, expected] of [
+  ["HTTP failure", () => reply({}, 503), "Unknown"],
+  ["unrecognized state", () => reply([version("Unexpected")]), "Unknown"],
+  ["missing creation time", () => reply([version("Draft", {createdAt: undefined})]), "Unavailable"],
+  ["changed creation time", () => reply([version("Draft", {createdAt: "2026-03-01T00:00:00Z"})]), "Unavailable"],
+  ["changed version number", () => reply([version("Draft", {number: 2})]), "Unavailable"],
+  ["version absent", () => reply([]), "Unavailable"],
+]) {
+  test(`known Draft recovery stays read-only and closed on ${label}`, async () => {
+    const {app, server} = await failedFinalPublish();
+    server.readVersions = change;
+    const before = app.requests.length;
+    await app.nodes["check-saved-version"].fire("click");
+    assert.equal(app.nodes["result-state"].textContent, expected);
+    assert.equal(app.nodes["open-created-draft"].hidden, true);
+    assert.equal(app.nodes["check-saved-version"].disabled, false);
+    await app.nodes["open-created-draft"].fire("click");
+    await app.submit();
+    assert.deepEqual(app.requests.slice(before).map(r => r.options.method), ["GET"]);
+  });
+}
+
+test("known Draft recovery does not reopen a contradictory Draft after definitive lifecycle rejection", async () => {
+  const {app} = await failedFinalPublish({ response: () => apiError(409, "version_not_publishable") });
+  await app.nodes["check-saved-version"].fire("click");
+  assert.equal(app.nodes["result-state"].textContent, "Draft");
+  assert.match(app.nodes["flow-status"].textContent, /Publish was rejected/);
+  assert.equal(app.nodes["open-created-draft"].hidden, true);
+  assert.equal(app.nodes["publish-draft"].disabled, true);
+});
+
+test("known Draft recovery checks the identity again before entering the editor", async () => {
+  const {app, server} = await failedFinalPublish();
+  await app.nodes["check-saved-version"].fire("click");
+  server.stored.state = "Archived";
+  const before = app.requests.length;
+  await app.nodes["open-created-draft"].fire("click");
+  assert.equal(app.nodes["result-state"].textContent, "Archived");
+  assert.equal(app.nodes["creation-mode"].value, "new-workspace");
+  assert.equal(app.nodes["open-created-draft"].hidden, true);
+  assert.ok(app.requests.slice(before).every(r => r.options.method === "GET"));
+});
+
+test("known Draft recovery ignores a reply after leaving the old operation and selecting a new scope", async () => {
+  const {app, server} = await failedFinalPublish();
+  const late = deferred();
+  server.readVersions = () => late.promise;
+  const before = app.requests.length;
+  const pending = app.nodes["check-saved-version"].fire("click");
+  await app.nodes["check-saved-version"].fire("click");
+  assert.equal(app.requests.length, before + 1);
+  assert.equal(app.nodes["check-saved-version"].attributes["aria-disabled"], "true");
+
+  await app.again();
+  assert.match(app.confirms.at(-1), /Starting a new create action can create another Draft/);
+  await app.select("creation-mode", "new-configuration");
+  await app.select("existing-workspace", "4");
+  const lastStatus = app.nodes["flow-status"].textContent;
+  assert.equal(app.requests[before].options.signal.aborted, true);
+  late.resolve(reply([version()]));
+  await pending;
+  assert.equal(app.nodes["existing-workspace"].value, "4");
+  assert.equal(app.nodes["creation-mode"].value, "new-configuration");
+  assert.equal(app.nodes["result"].hidden, true);
+  assert.equal(app.nodes["check-saved-version"].hidden, true);
+  assert.equal(app.nodes["flow-status"].textContent, lastStatus);
+  assert.ok(app.requests.slice(before).every(r => r.options.method === "GET"));
+});
+
 test("existing Configuration creates only Draft without parent mutations or publish", async () => {
   const app = start(routes); await existing(app); await app.submit();
   assert.deepEqual(mutations(app).map(({ url }) => url), [`${base}/1/configurations/2/versions`]);
