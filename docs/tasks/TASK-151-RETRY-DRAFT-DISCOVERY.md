@@ -2,8 +2,9 @@
 
 ## Status
 
-In Progress. Актуальный результат проверки определяется по последней записи
-Recovery Evidence Envelope с совпадающим manifest.
+Реализация опубликована через PR #162. Owner Acceptance — **Accepted**.
+Документационное закрытие — `In Progress`. Актуальный gate определяется по
+последней записи Recovery Evidence Envelope с совпадающим manifest.
 
 ## Task Contract
 
@@ -52,6 +53,82 @@ Size Guard: одна пользовательская возможность, б
 - **Coverage Gap:** после первоначальной ошибки discovery нет теста доступного
   повтора в том же scope, сетевого сбоя повтора или смены Configuration во
   время pending retry. Проверить явный GET, отсутствие записей и EN/RU фокус.
+
+## Owner Acceptance Closure
+
+4 декабря 2026 года Owner принял опубликованную реализацию TASK-151.
+**Owner Acceptance — Accepted.** Наблюдения зафиксированы в сообщении
+`01a23d4a-a8a2-7231-89d7-f778482606b7`, turn `01a23d4a-a7b5-71d0-988a-6507c97b1c20`,
+чат `01a2198e-d2ad-7541-93d2-95c8fb88d0f3`.
+
+[PR #162](https://github.com/dsdred/universal-websocket-platform/pull/162)
+смёржен в `main`. Проверенная Owner опубликованная база
+`5af61b2981017291e80b57487a903c757b0b6f9d` содержит коммит реализации
+`1477af18cdf860b236f6256e39250fe1b38678cb` как второй родитель.
+Дерево реализации и merge совпадает, `5528f4f0a23736c616ee903d5de7ca074063ca6d`.
+
+### Контракт документационного закрытия
+
+- **Task Mode** — Documentation-only. **Why Now** — Owner принял опубликованный
+  срез. Ветка `docs/task-151-owner-acceptance`, worktree
+  `bin/task151-owner-closure`, база
+  `5af61b2981017291e80b57487a903c757b0b6f9d`.
+- **Definition of Done** — записать решение, результаты и пределы ручной
+  проверки A–C, отдельно указать автоматизированную проверку и CI,
+  синхронизировать навигацию и передать точный документационный diff на
+  независимую проверку.
+- **Scope** — этот record, `docs/tasks/README.md`, `spec/current-state.md`
+  и `.ai/PROJECT_CONTEXT.md`. Код, тесты, API, Runtime и TASK-131 вне
+  среза. TASK-152 не активируется. Шесть правок исходного worktree сохраняются.
+- **Verification Plan** — сверить решение Owner, Git-идентичность публикации,
+  сохранность исторического envelope, локальные ссылки, состав diff и
+  канонический manifest. Повторить Node suite на опубликованном коде и
+  записать результат отдельно от ручных наблюдений.
+- **PROCESS-002 Applicability** — task record, индекс, current state и
+  project context применимы для статуса принятой опубликованной работы.
+  MASTER_PLAN EN/RU неприменим, границы milestone, зависимости и roadmap
+  status сохраняются. ADR, ARCH, Design Proposals и `spec/decisions.md`
+  неприменимы, решения и архитектурный контракт сохраняются. Quick Start,
+  корневой README и CHANGELOG неприменимы, этот срез фиксирует приёмку
+  опубликованной функции и не меняет пользовательское поведение.
+- **Size Guard и роли** — четыре документационных файла, один срез.
+  Documentation Agent сверяет статус и навигацию, Reviewer независимо
+  проверяет subject, Coordinator ведёт gate. STOP у Commit Gate.
+
+### Ручная проверка Owner
+
+| Сценарий | Наблюдение | Результат |
+| --- | --- | --- |
+| A — восстановление списка после HTTP 503 | Выбраны Workspace и Configuration A. Первый GET списка версий получил инъецированный HTTP 503. Появилась команда Retry Draft list. Один повтор вернул HTTP 200 и восстановил список. Workspace и Configuration остались прежними. Studio API writes: 0. | PASS |
+| B — переключение Configuration во время отложенного запроса | Прокси удерживал повторный запрос A. GET списка версий для Configuration B вернул HTTP 200. Выбранной осталась Configuration B, в списке отображался её Draft v1 (#2). Список A не заменил список B. Studio API writes: 0. | PASS WITH LIMITATION |
+| C — несохранённый ввод и защита недоступного Draft | В Configuration B открыт Draft v1 (#2). Listener port `19153` был сохранён ранее намеренным setup PUT. Затем порт изменён на `19154`, Studio показала `Unsaved Draft changes`. Порт `19154` не сохранялся. Стенд архивировал Draft B вне Studio. Reload Draft обнаружил недоступную версию, сохранил выбор Draft и значение `19154`, отключил Save listener и Publish Draft. Studio API writes: 1, намеренный setup PUT. Записи архивации стенда учтены отдельно. | PASS |
+
+В сценарии C Studio показала сообщение:
+
+> This version is no longer a Draft. Your edits are still in the form.
+
+**Границы ручной проверки.** В сценарии B браузер отменил запрос A до того,
+как прокси отпустил ответ. Фактическая доставка и обработка позднего ответа A
+не проверены вручную. В сценарии C сохранение несохранённого ввода во время
+фактической доставки позднего ответа Configuration A также не проверено вручную.
+PASS сценария C относится к сохранению ввода и блокировке действий при
+Reload уже архивированного Draft.
+
+### Автоматизированная проверка реализации
+
+- 202/202 Control UI Node tests PASS. Три focused regressions прошли
+  десять прогонов (30/30). В тесте смены Configuration транспорт отдаёт
+  поздний ответ A после отмены и проверяет, что список B, выбор Draft и
+  локальная правка сохраняются.
+- Полные Go tests, `go vet` и `go build` PASS. Локальный запуск Go race
+  на Windows был недоступен из-за отсутствия `gcc` в PATH.
+- Клавиатурный Edge smoke в EN/RU PASS. Детали локальных прогонов в
+  [Recovery Evidence Envelope](#recovery-evidence-envelope).
+
+### CI опубликованной реализации
+
+Обязательная проверка [go-ci для PR #162](https://github.com/dsdred/universal-websocket-platform/actions/runs/47172919489/job/144490874235)
+успешна для коммита реализации. Это отдельное CI evidence.
 
 ## Recovery Evidence Envelope
 
@@ -124,3 +201,42 @@ spec/current-state.md | full | present | 100644 | 1b4a7ad97bc19e21db319a2315c1bd
   с raw. После разрешения требуется actual staged-tree check для exact
   path set. Git configuration не менялась. Stage, commit, push и merge не
   выполнялись. Следующие задачи не активированы. STOP.
+
+### TASK-151 — Documentation-only Owner Acceptance evidence
+
+Target branch `docs/task-151-owner-acceptance`, exact baseline/HEAD
+`5af61b2981017291e80b57487a903c757b0b6f9d`. Object format `sha1`.
+Manifest `28711512a154fc37d594d481bf9c98adaa08b5d5`. Ordered rows:
+
+```text
+.ai/PROJECT_CONTEXT.md | full | present | 100644 | 02045e7fc2c8c2dad550d37017af2e0a515a12e4
+docs/tasks/README.md | full | present | 100644 | dab63231fc7f28a71a7929c26cdf013e0cbfa587
+docs/tasks/TASK-151-RETRY-DRAFT-DISCOVERY.md | task-record-v1 | present | 100644 | 92372822a54dc822e1802a48efb6a5a3d8a114b1
+spec/current-state.md | full | present | 100644 | 1656eba3b5f2b09285c18b1f5faa21e349be43f0
+```
+
+- **Verification — PASS.** Решение Owner и наблюдения A–C сверены с
+  исходным сообщением, включая отмену A до release, различие между
+  сохранённым `19153` и несохранённым `19154`, один setup PUT и отдельную
+  архивацию стенда. Git подтвердил второй parent и равенство деревьев
+  merge и реализации. Исторический envelope сохранён побайтово, SHA-256
+  `acfe8585521981a9a9bb423d2db180f0ee115ad6299b67bd1fbe68ac1b71f00b`.
+- **Автоматизированная проверка закрытия:** повтор четырёх Node suite
+  из опубликованного checkout, 202/202 PASS. Повтор ручных сценариев,
+  Go race и CI в этом документационном срезе не заявлен.
+- **PROCESS-002 — Synchronized.** Шесть добавленных локальных ссылок и
+  их anchors проверены, CRLF-aware exact-path `diff --check` PASS.
+  Обязательная применимость указана в контракте. Scope Audit:
+  Required 4, Questionable 0, Removable 0. Все четыре пути документационные.
+  Шесть прежних правок сверены по raw blob hashes, контрольный fingerprint
+  `d247a12d68547c07e5cd15ea0dfed8ff2f42bc40`.
+- **Independent Reviewer — Approved**, 0 blocking, 0 non-blocking findings,
+  для указанного exact manifest.
+- **Coordinator Acceptance — Accepted** 4 декабря 2026 года для exact
+  документационного subject. Первый незавершённый checkpoint — Commit Gate
+  после отдельной команды Owner `Разрешаю коммит.`. Системный
+  `core.autocrlf=true` изменяет три raw blobs при dry-run. Для всех
+  четырёх путей invocation-local `-c core.autocrlf=false` сверка
+  raw/filtered bytes прошла. После разрешения требуется actual staged-tree
+  check для exact set. Stage, commit, push и merge не выполнялись.
+  TASK-152 не активирована, TASK-131 остаётся Deferred. STOP.
