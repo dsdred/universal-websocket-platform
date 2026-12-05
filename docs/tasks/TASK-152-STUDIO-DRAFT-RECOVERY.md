@@ -2,8 +2,9 @@
 
 ## Status
 
-In Progress. Phase 2 — только срез A. Срез B отложен. Актуальный gate определяется по
-последней записи Recovery Evidence Envelope с совпадающим manifest.
+Документационное закрытие среза A — `In Progress`. Срез B отложен.
+Актуальный gate определяется по последней записи Recovery Evidence Envelope
+с совпадающим manifest.
 
 ## Task Contract
 
@@ -235,6 +236,70 @@ ADR, ARCH, DP и `spec/decisions.md` неприменимы, архитекту�
 сохраняется. Корневой README неприменим, запуск и обзор продукта прежние.
 
 
+## Owner Acceptance Closure
+
+6 декабря 2026 года Owner принял опубликованный срез A.
+**Owner Acceptance — Accepted.** Основание — явный вердикт Owner по
+сценариям A, B и C.
+
+[PR #164](https://github.com/dsdred/universal-websocket-platform/pull/164)
+смёржен в `main` как `26330795338deb2dd59fc1e821c282f4c299545e`.
+Второй родитель — реализация `f77c8aa4ce37f238a221dabff133076252516c84`.
+Дерево обоих коммитов совпадает,
+`e7918e782dc4689fa46e16907fc06326e9174d73`.
+
+### Контракт документационного закрытия
+
+- **Task Mode** — Documentation-only. **Why Now** — Owner принял
+  опубликованный срез A.
+- **Recovery anchor** — TASK-152, ветка `codex/docs/task-152-owner-acceptance`,
+  worktree `bin/task152-owner-closure` и опубликованный baseline выше.
+- **Definition of Done** — зафиксировать вердикт и границы ручной проверки
+  B, отдельно привести автоматизированные результаты, синхронизировать
+  навигацию и передать точный документационный diff на независимую проверку.
+- **Scope** — этот record, `docs/tasks/README.md`, `spec/current-state.md`
+  и `.ai/PROJECT_CONTEXT.md`. Код, тесты, API и Runtime вне среза.
+  Шесть посторонних правок исходного worktree сохраняются побайтово.
+- **Verification Plan** — сверить формулировки с вердиктом Owner, проверить
+  Git-идентичность публикации, исторический envelope, ссылки, точный
+  file set и manifest. Повторить опубликованные UI Node suites и сверить
+  сохранённый автоматизированный smoke.
+- **PROCESS-002 Applicability** — task record, индекс, current state и
+  project context фиксируют принятый срез. MASTER_PLAN EN/RU неприменим,
+  поскольку границы milestone, зависимости и план работ сохраняются.
+  ADR, ARCH, Design Proposals и `spec/decisions.md` неприменимы, поскольку
+  архитектурных и design-изменений нет. Quick Start EN/RU, корневой README
+  и CHANGELOG неприменимы, поскольку поведение и состав релиза сохраняются.
+- **Size Guard и роли** — четыре документа, одна цель. Documentation Agent
+  синхронизирует состояние, Tester проверяет доказательства, Reviewer
+  независимо проверяет документационный subject, Coordinator ведёт gate.
+  STOP у Commit Gate. Staging, commit, push и merge не разрешены.
+  Срез B и TASK-131 остаются отложенными и не активируются.
+
+### Ручная проверка Owner
+
+| Сценарий стенда | Что проверялось | Вердикт Owner |
+| --- | --- | --- |
+| A — 503, точная версия в Draft | Check saved version показывает Draft. Open recovered Draft открывает сохранённую версию. | PASS |
+| B — 503, точная версия уже Published | Check saved version показывает Published при неизвестном исходе исходного Publish. Открытие Draft не предлагается. | PASS по UI |
+| C — Draft становится Archived между Check и Open | Check saved version показывает Draft. После архивации из controls Open recovered Draft заново читает состояние и не открывает редактор. | PASS |
+
+**Ограничение B.** Отдельный JSON-журнал ручного запуска Owner не предоставлен.
+Ручной PASS относится к UI. Сетевые запросы и отсутствие записей или
+автоповтора Publish для этого ручного запуска отдельно не подтверждены.
+
+### Автоматизированная проверка и CI
+
+- Подготовка стенда на том же опубликованном baseline включала 6 успешных
+  сценариев headless Edge, A–C в обоих режимах Create and publish. В каждом
+  сценарии был один начальный Publish с ответом 503. Восстановление
+  отправило четыре GET в A и C и один GET в B. Автоматизированный снимок
+  сети браузера и журнал стенда показали ноль записей и ноль автоповторов
+  Publish на этапе восстановления. Архивация C записана как отдельная
+  операция fixture. Эти данные относятся к автоматизированным запускам.
+- Для PR #164 сообщено о результате `go-ci` PASS. Это результат CI
+  опубликованной реализации.
+
 ## Recovery Evidence Envelope
 
 ### Admission
@@ -340,3 +405,41 @@ spec/current-state.md | full | present | 100644 | 48e6a49032f3a5d49251603f2d4d18
   прошла проверка raw Git blob hash. После разрешения требуется реальная
   сверка staged tree. Stage, commit, push и merge не выполнялись.
   Срез B и TASK-131 отложены. Другие задачи не активированы. STOP.
+
+### TASK-152 — Проверка документационного закрытия Owner Acceptance
+
+Ветка `codex/docs/task-152-owner-acceptance`, exact baseline/HEAD
+`26330795338deb2dd59fc1e821c282f4c299545e`. Object format `sha1`.
+Manifest `086adeceb776f35a5728456aa054cc504df0802d`. Строки в порядке manifest:
+
+```text
+.ai/PROJECT_CONTEXT.md | full | present | 100644 | ba00e75b8db765bcb22e326fc291ed10db33fd85
+docs/tasks/README.md | full | present | 100644 | 5e4d581cde2e0d63008d8f390ee55c133136f93a
+docs/tasks/TASK-152-STUDIO-DRAFT-RECOVERY.md | task-record-v1 | present | 100644 | 5266b00fe9a47f285a1368647618e8b656761876
+spec/current-state.md | full | present | 100644 | 4b66b395cd5b82c188a8bcd6c6b037df79ace6eb
+```
+
+- **Verification — PASS.** Повтор `node --test internal/configurationstudio/*_test.js`
+  из опубликованного checkout прошёл, 214/214. Сохранённые снимки шести
+  автоматизированных прогонов сверены по baseline, состоянию fixture и
+  счётчикам запросов. Ручной вердикт сверён с сообщением Owner, включая
+  ограничение сценария B. Ручная проверка в этом срезе не повторялась.
+  Подтверждены второй parent, равенство деревьев merge и реализации и
+  побайтовая сохранность исторического envelope, SHA-256
+  `514490967516d3be1b6913a7263185fb095faa7628bc85b09764fb44c35c584c`.
+- **PROCESS-002 и Scope Audit — PASS.** Требуются четыре документа,
+  Questionable 0, Removable 0. Проверены пять добавленных локальных ссылок,
+  exact file set, отсутствие staged paths и `diff --check` с
+  `core.whitespace=cr-at-eol` для сохранённого соглашения об окончаниях
+  строк. SHA-256 всех шести посторонних правок совпали с исходными.
+- **Independent Reviewer — Approved**, 0 blocking, 0 non-blocking findings
+  для exact manifest. Независимо подтверждены область вердикта Owner,
+  ограничение B, отделение автоматизированного smoke, навигация,
+  сохранность исходных файлов и исторических записей.
+- **Coordinator Acceptance — Accepted** для exact документационного
+  subject. Первый незавершённый checkpoint — Commit Gate после отдельной
+  команды Owner `Разрешаю коммит.`. Default Git newline filter в dry-run
+  меняет три файла. При invocation-local `-c core.autocrlf=false` совпадают
+  raw blob hashes всех четырёх файлов. После отдельного разрешения
+  требуется сверка actual staged tree. Staging, commit, push и merge
+  не выполнялись. Срез B и TASK-131 не активированы. STOP.
