@@ -141,6 +141,7 @@ const ControlLanguage = (() => {
     "Could not open the created Draft. Try opening it again.": "Не удалось открыть созданный черновик. Попробуйте открыть его снова.",
     "Version": "Версия",
     "Preliminary WebSocket URL": "Предварительный URL WebSocket",
+    "This listener binds to all interfaces. Use an address the WebSocket client can reach.": "Listener привязан ко всем интерфейсам. Используйте адрес, доступный WebSocket-клиенту.",
     "This preliminary URL is not a live endpoint check. Published does not mean Running.": "Предварительный URL не подтверждает доступность адреса. Публикация не означает запуск.",
     "Handshake": "рукопожатия",
     "Read": "чтения",
