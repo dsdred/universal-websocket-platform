@@ -68,7 +68,9 @@ Escape оставляет черновик открытым. При обновл
 
 1. Откройте Configuration Studio на `/`.
 2. Введите Workspace name и Configuration name, например `Local example`
-   и `Echo listener`.
+   и `Echo listener`. В обоих режимах Create and publish каждое видимое имя
+   должно содержать от 1 до 100 кодовых точек Unicode после удаления пробелов
+   по краям. Studio показывает ошибки рядом с полями до отправки запросов на запись.
 3. Оставьте Listener host `127.0.0.1` и port `8080` либо задайте нужные значения
    конфигурации. Это сохранённые настройки; они не привязывают listener.
 4. Нажмите **Create and publish**. Studio создаёт Workspace, Configuration и

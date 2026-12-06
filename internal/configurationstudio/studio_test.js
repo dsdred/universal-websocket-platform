@@ -33,7 +33,7 @@ async function settle() { for (let i = 0; i < 8; i++) await new Promise(setImmed
 function start(route, storage = new Map()) {
   const ids = ["studio-confirmation", "confirmation-cancel", "confirmation-accept", "confirmation-title", "confirmation-message", "confirmation-warning", "navigation-toggle", "control-language", "control-language-code", "configuration-form", "creation-mode", "existing-workspace", "existing-configuration", "submit-button", "flow-status", "result", "result-heading", "result-url-warning", "result-state", "result-version", "result-url", "reload-lists", "workspace-name", "configuration-name", "listener-host", "listener-host-error", "listener-port", "listener-port-error", "list-status", "existing-resources", "configuration-choice", "workspace-fields", "configuration-fields", "listener-fields", "result-url-row", "start-another", "existing-draft", "draft-fields", "draft-status", "reload-draft", "publish-draft", "draft-section", "timeout-fields", "timeout-handshake", "timeout-read", "timeout-write", "timeout-idle"];
   ids.push(...timeoutIDs.map((id) => `${id}-error`));
-  ids.push("open-created-draft", "check-saved-version");
+  ids.push("open-created-draft", "check-saved-version", "workspace-name-error", "configuration-name-error");
   const nodes = Object.fromEntries(ids.map((id) => [id, Object.assign(new Element(), { id })]));
   nodes["open-created-draft"].textContent = "Open created Draft";
   nodes["open-created-draft"].setAttribute("data-i18n", "");
@@ -385,6 +385,129 @@ test("Publish confirmation and outcome follow the active language", async () => 
   assert.match(app.nodes["flow-status"].textContent, /опубликована/);
 });
 const mutations = (app) => app.requests.filter(({ options }) => options.method !== "GET");
+test("name preflight matches Go whitespace and 100-code-point boundaries in each visible field", async () => {
+  const versions = `${base}/1/configurations/2/versions`;
+  const createConfiguration = [
+    ["POST", `${base}/1/configurations`], ["POST", versions],
+    ["PUT", `${versions}/3/listener`], ["POST", `${versions}/3/publish`],
+  ];
+  const cases = [
+    ["empty", "", ""],
+    ["Go whitespace only", " \t\u00a0\u0085\u3000", ""],
+    ["ASCII 100", `\u0085 ${"a".repeat(98)} b\u00a0`, `${"a".repeat(98)} b`],
+    ["ASCII 101", ` ${"a".repeat(101)}\u0085`, ""],
+    ["Cyrillic 100", ` ${"я".repeat(100)}\u3000`, "я".repeat(100)],
+    ["Cyrillic 101", `\u00a0${"я".repeat(101)} `, ""],
+    ["non-BMP 100", `\u0085${"😀".repeat(100)} `, "😀".repeat(100)],
+    ["non-BMP 101", ` ${"😀".repeat(101)}\u0085`, ""],
+    ["BOM remains significant", " \ufeff\u0085", "\ufeff"],
+    ["BOM counts at the limit", `\ufeff${"a".repeat(100)}`, ""],
+  ];
+  for (const [mode, field] of [
+    ["new-workspace", "workspace-name"], ["new-workspace", "configuration-name"],
+    ["new-configuration", "configuration-name"],
+  ]) {
+    for (const [label, raw, normalized] of cases) {
+      const context = `${mode}, ${field}, ${label}`;
+      const app = start(routes);
+      if (mode === "new-configuration") {
+        await app.select("creation-mode", mode);
+        await app.select("existing-workspace", "1");
+        app.nodes["workspace-name"].value = "😀".repeat(101);
+      }
+      app.nodes[field].value = raw;
+      await app.submit();
+      const writes = mutations(app);
+      if (!normalized) {
+        assert.equal(writes.length, 0, context);
+        assert.equal(app.nodes[field].attributes["aria-invalid"], "true", context);
+        assert.equal(app.nodes[field].focused, true, context);
+        assert.equal(app.nodes[field].value, raw, context);
+        assert.equal(app.nodes["creation-mode"].value, mode, context);
+        if (mode === "new-configuration") assert.equal(app.nodes["existing-workspace"].value, "1", context);
+      } else {
+        const expected = mode === "new-workspace" ? [["POST", base], ...createConfiguration] : createConfiguration;
+        assert.deepEqual(writes.map(({ url, options }) => [options.method, url]), expected, context);
+        const request = writes[mode === "new-workspace" && field === "configuration-name" ? 1 : 0];
+        assert.deepEqual(JSON.parse(request.options.body), { name: normalized, description: "" }, context);
+        assert.equal(app.nodes["result-state"].textContent, "Published", context);
+      }
+    }
+  }
+});
+
+test("visible name errors translate in place, take focus before Listener and clear on correction", async () => {
+  const app = start(routes);
+  const workspace = app.nodes["workspace-name"], configuration = app.nodes["configuration-name"];
+  const workspaceError = app.nodes["workspace-name-error"], configurationError = app.nodes["configuration-name-error"];
+  workspace.value = "\u0085";
+  configuration.value = "😀".repeat(101);
+  app.nodes["listener-port"].value = "0";
+  await app.submit();
+  assert.equal(mutations(app).length, 0);
+  assert.equal(workspace.focused, true);
+  assert.equal(configuration.focused, undefined);
+  assert.equal(app.nodes["listener-port"].focused, undefined);
+  assert.equal(workspaceError.textContent, "Enter a Workspace name.");
+  assert.equal(configurationError.textContent, "Configuration name must not exceed 100 characters.");
+  app.nodes["control-language"].fire("click");
+  assert.equal(workspaceError.textContent, "Введите имя рабочего пространства.");
+  assert.equal(configurationError.textContent, "Имя конфигурации не должно превышать 100 символов.");
+  assert.equal(workspace.value, "\u0085");
+  assert.equal(configuration.value, "😀".repeat(101));
+  assert.equal(app.nodes["listener-port"].value, "0");
+  assert.equal(app.nodes["creation-mode"].value, "new-workspace");
+
+  workspace.value = " Workspace ";
+  workspace.fire("input");
+  assert.equal(workspaceError.textContent, "");
+  assert.equal(workspace.attributes["aria-invalid"], undefined);
+  await app.submit();
+  assert.equal(configuration.focused, true);
+  assert.equal(mutations(app).length, 0);
+
+  configuration.value = " Configuration ";
+  configuration.fire("input");
+  app.nodes["listener-port"].value = "8080";
+  assert.equal(configurationError.textContent, "");
+  await app.submit();
+  assert.equal(mutations(app).length, 5);
+});
+
+test("switching to an existing Configuration clears name errors and keeps Draft creation scoped", async () => {
+  const app = start(routes);
+  app.nodes["workspace-name"].value = "";
+  app.nodes["configuration-name"].value = "x".repeat(101);
+  await app.submit();
+  assert.equal(mutations(app).length, 0);
+  await existing(app);
+  for (const field of ["workspace-name", "configuration-name"]) {
+    assert.equal(app.nodes[field].attributes["aria-invalid"], undefined);
+    assert.equal(app.nodes[`${field}-error`].textContent, "");
+  }
+  await app.submit();
+  assert.deepEqual(mutations(app).map(({ url, options }) => [options.method, url]), [
+    ["POST", `${base}/1/configurations/2/versions`],
+  ]);
+});
+
+test("Studio can select Workspace and Configuration names that consist of a Go-significant BOM", async () => {
+  const app = start((url, options) => {
+    if (options.method === "GET" && url === base) return reply([{ id: 1, name: "\ufeff" }]);
+    if (options.method === "GET" && url === `${base}/1/configurations`) {
+      return reply([{ id: 2, workspaceId: 1, name: "\ufeff" }]);
+    }
+    return routes(url, options);
+  });
+  await existing(app);
+  assert.equal(app.nodes["existing-workspace"].disabled, false);
+  assert.equal(app.nodes["existing-configuration"].disabled, false);
+  await app.submit();
+  assert.deepEqual(mutations(app).map(({ url, options }) => [options.method, url]), [
+    ["POST", `${base}/1/configurations/2/versions`],
+  ]);
+});
+
 test("original new parent flow remains complete and same-origin", async () => {
   const app = start(routes); await app.submit();
   assert.deepEqual(mutations(app).map(({ options }) => options.method), ["POST", "POST", "POST", "PUT", "POST"]);

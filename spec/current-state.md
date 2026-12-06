@@ -1,5 +1,7 @@
 # Текущее состояние
 
+[TASK-153](../docs/tasks/TASK-153-STUDIO-NAME-VALIDATION.md) — локальная реализация. В обоих режимах создания Studio проверяет видимые имена Workspace и Configuration до первой записи. Имена содержат 1–100 кодовых точек после обработки пробелов по правилам Go. При ошибке Studio показывает сообщение EN/RU у поля и сохраняет ввод.
+
 [TASK-152](../docs/tasks/TASK-152-STUDIO-DRAFT-RECOVERY.md) — срез A опубликован через [PR #164](https://github.com/dsdred/universal-websocket-platform/pull/164),
 merge `26330795338deb2dd59fc1e821c282f4c299545e`.
 [Owner Acceptance — Accepted](../docs/tasks/TASK-152-STUDIO-DRAFT-RECOVERY.md#owner-acceptance-closure).

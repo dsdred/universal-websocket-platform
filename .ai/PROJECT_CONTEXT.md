@@ -8,6 +8,8 @@
 
 ## Текущее состояние
 
+Текущая локальная задача — [TASK-153](../docs/tasks/TASK-153-STUDIO-NAME-VALIDATION.md), предварительная валидация имён в Studio.
+
 [TASK-152](../docs/tasks/TASK-152-STUDIO-DRAFT-RECOVERY.md) — срез A опубликован через [PR #164](https://github.com/dsdred/universal-websocket-platform/pull/164),
 merge `26330795338deb2dd59fc1e821c282f4c299545e`.
 [Owner Acceptance — Accepted](../docs/tasks/TASK-152-STUDIO-DRAFT-RECOVERY.md#owner-acceptance-closure).
