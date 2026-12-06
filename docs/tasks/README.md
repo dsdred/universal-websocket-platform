@@ -1,6 +1,9 @@
 # Task Records
 
-[TASK-154 — Повторная загрузка Configurations](TASK-154-RETRY-CONFIGURATIONS.md) — локальная реализация, `In Progress`.
+[TASK-157 — Открытие существующего Draft из Dashboard](TASK-157-OPEN-DASHBOARD-DRAFT.md) — `In Progress`.
+
+TASK-156 опубликована через PR #169, TASK-155 через PR #168.
+[TASK-154 — Повторная загрузка Configurations](TASK-154-RETRY-CONFIGURATIONS.md) опубликована через PR #167.
 
 [TASK-153 — Предварительная валидация имён в Studio](TASK-153-STUDIO-NAME-VALIDATION.md) опубликована через PR #166.
 

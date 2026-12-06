@@ -47,6 +47,8 @@ let publishNeedsReload = false, publicationRecovery = null;
 let editorSection = "listener";
 let choices = { mode: mode.value, workspace: "", configuration: "", draft: "" };
 const editing = () => mode.value === "existing-draft";
+const dashboardContextKeys = ["workspaceId", "configurationId", "versionId", "createdAt"];
+let retryDashboardDraft = null;
 const hostInput = $("listener-host"), portInput = $("listener-port");
 const listenerErrors = { host: $("listener-host-error"), port: $("listener-port-error") };
 const listenerFields = { host: hostInput, port: portInput };
@@ -422,10 +424,11 @@ function syncControls() {
   submitButton.disabled ||= loading;
   draftChoice.disabled = busy || locked || loading || !!publicationRecovery || drafts.size === 0;
   reloadDraftButton.disabled = busy || locked || (loading && !draftDiscoveryFailed) ||
-    (!openedDraft && !publicationRecovery && !draftDiscoveryFailed);
+    (!openedDraft && !publicationRecovery && !draftDiscoveryFailed && !retryDashboardDraft);
   if (loading && draftDiscoveryFailed) reloadDraftButton.setAttribute("aria-disabled", "true");
   else reloadDraftButton.removeAttribute("aria-disabled");
-  show(reloadDraftButton, publicationRecovery ? "Refresh versions" : draftDiscoveryFailed ? "Retry Draft list" : "Reload Draft");
+  show(reloadDraftButton, retryDashboardDraft ? "Retry opening Draft" :
+    publicationRecovery ? "Refresh versions" : draftDiscoveryFailed ? "Retry Draft list" : "Reload Draft");
   publishButton.disabled = !!pendingConfirmation || !canPublish(openedDraft);
   sectionChoice.disabled ||= loading || !openedDraft;
   $("timeout-fields").hidden = !editing() || editorSection !== "timeouts";
@@ -569,8 +572,12 @@ function updateMode() {
   syncControls();
   if (mode.value !== "new-workspace") return loadLists();
 }
-guardChoice(mode, updateMode);
+guardChoice(mode, () => {
+  if (mode.value !== choices.mode) clearDashboardContext();
+  return updateMode();
+});
 guardChoice(workspaceChoice, () => {
+  if (workspaceChoice.value !== choices.workspace) clearDashboardContext();
   invalidateLists(); clearConfigurations();
   rememberChoices();
   setStatus("Ready."); syncControls();
@@ -581,10 +588,12 @@ guardChoice(workspaceChoice, () => {
   }
 });
 guardChoice(configurationChoice, () => {
+  if (configurationChoice.value !== choices.configuration) clearDashboardContext();
   invalidateLists(); clearDrafts(); clearResult(); rememberChoices(); setStatus("Ready."); syncControls();
   if (editing() && configurationChoice.value) return loadDrafts();
 });
 $("reload-lists").addEventListener("click", (event) => requestAction(event.currentTarget, () => {
+  clearDashboardContext();
   clearConfigurations();
   workspaces = new Map(); placeholder(workspaceChoice, "Select a Workspace");
   rememberChoices();
@@ -803,6 +812,102 @@ function openDraftEditor(versions, target, selected) {
   setStatus("Draft opened without creating or publishing a version.");
 }
 
+class DashboardDraftUnavailable extends LocalError {}
+
+function clearDashboardContext() {
+  retryDashboardDraft = null;
+  const url = new URL(window.location.href);
+  if (!dashboardContextKeys.some((key) => url.searchParams.has(key))) return;
+  for (const key of dashboardContextKeys) url.searchParams.delete(key);
+  window.history.replaceState(window.history.state, "", url);
+}
+
+function dashboardDraftTarget(params) {
+  if (dashboardContextKeys.some((key) => params.getAll(key).length !== 1)) return null;
+  const [workspace, configuration, version, createdAt] = dashboardContextKeys.map((key) => params.get(key));
+  const ids = [workspace, configuration, version];
+  if (!ids.every((id) => /^[1-9][0-9]*$/.test(id) && Number.isSafeInteger(Number(id))) ||
+      !validCreationTime(createdAt)) return null;
+  return { workspaceID: Number(workspace), configurationID: Number(configuration), versionID: Number(version), createdAt };
+}
+
+async function loadDashboardDraft(target) {
+  invalidateLists();
+  const generation = listGeneration;
+  const controller = new AbortController();
+  listController = controller;
+  const { signal } = controller;
+  const timer = setTimeout(() => controller.abort(), 10000);
+  const current = () => generation === listGeneration;
+  retryDashboardDraft = null;
+  workspaces = new Map();
+  placeholder(workspaceChoice, "Select a Workspace");
+  clearConfigurations();
+  rememberChoices();
+  loading = true;
+  show(listStatus, "");
+  draftStatus("Opening Draft from Dashboard…");
+  syncControls();
+  try {
+    const workspaceList = await requestJSON("/api/v1/workspaces", "GET", 200, undefined, signal);
+    if (!current()) return;
+    signal.throwIfAborted();
+    workspaces = resourceList(workspaceList);
+    fill(workspaceChoice, workspaces, "Select a Workspace");
+    if (!workspaces.has(target.workspaceID)) {
+      throw new DashboardDraftUnavailable("The linked Workspace is unavailable. Choose a Workspace or return to Dashboard.");
+    }
+    workspaceChoice.value = String(target.workspaceID);
+    rememberChoices();
+
+    const configurationList = await requestJSON(`/api/v1/workspaces/${target.workspaceID}/configurations`, "GET", 200, undefined, signal);
+    if (!current()) return;
+    signal.throwIfAborted();
+    configurations = resourceList(configurationList, target.workspaceID);
+    fill(configurationChoice, configurations, "Select a Configuration");
+    if (!configurations.has(target.configurationID)) {
+      throw new DashboardDraftUnavailable("The linked Configuration is unavailable. Choose a Configuration or return to Dashboard.");
+    }
+    configurationChoice.value = String(target.configurationID);
+    rememberChoices();
+
+    const versions = await readVersions(target, signal);
+    if (!current()) return;
+    signal.throwIfAborted();
+    const selected = versions.get(target.versionID);
+    if (selected?.state !== "Draft" || selected.createdAt !== target.createdAt) {
+      applyDraftList(versions, target);
+      throw new DashboardDraftUnavailable("The linked Draft is no longer available. Choose a Draft or return to Dashboard.");
+    }
+    openDraftEditor(versions, target, selected);
+  } catch (error) {
+    if (!current()) return;
+    let copy;
+    if (hasRequestCode(error, 404, "workspace_not_found")) {
+      copy = "The linked Workspace is unavailable. Choose a Workspace or return to Dashboard.";
+    } else if (missingConfiguration(error)) {
+      copy = "The linked Configuration is unavailable. Choose a Configuration or return to Dashboard.";
+    } else if (error instanceof RequestError && (error.status === 401 || error.status === 403)) {
+      copy = message("Access to the linked Draft was denied (HTTP {0}). Check access and retry.", error.status);
+      retryDashboardDraft = target;
+    } else if (error instanceof DashboardDraftUnavailable) {
+      copy = error.copy;
+    } else {
+      copy = error instanceof LocalError && !(error instanceof RequestError)
+        ? "Could not verify the linked Draft. Retry opening it or return to Dashboard."
+        : "Could not load the linked Draft. Retry opening it or return to Dashboard.";
+      retryDashboardDraft = target;
+    }
+    draftStatus(copy);
+  } finally {
+    clearTimeout(timer);
+    if (current()) {
+      loading = false;
+      syncControls();
+    }
+  }
+}
+
 function showCreatePublishRecovery(state) {
   const recovery = createPublishRecovery;
   show($("result-heading"), "Version after publication attempt");
@@ -979,8 +1084,11 @@ async function loadDrafts(versionID) {
   }
 }
 guardChoice(draftChoice, () => {
-  try { return loadDrafts(selectedID(draftChoice, drafts)); }
-  catch (error) { restoreChoices(); setStatus(error.copy, "error"); }
+  try {
+    const id = selectedID(draftChoice, drafts);
+    if (draftChoice.value !== choices.draft) clearDashboardContext();
+    return loadDrafts(id);
+  } catch (error) { restoreChoices(); setStatus(error.copy, "error"); }
 });
 reloadDraftButton.addEventListener("click", async (event) => {
   if (busy || locked || loading || pendingConfirmation) return;
@@ -990,6 +1098,7 @@ reloadDraftButton.addEventListener("click", async (event) => {
     finally { busy = false; syncControls(); statusOutput.focus(); }
     return;
   }
+  if (retryDashboardDraft) return loadDashboardDraft(retryDashboardDraft);
   if (draftDiscoveryFailed) return loadDrafts();
   if (!openedDraft) return;
   if (staleDraft) return loadDrafts(openedDraft.id);
@@ -1253,4 +1362,15 @@ startAnotherButton.addEventListener("click", (event) => {
     return updateMode();
   }, "Discard local Draft edits?", true);
 });
-updateMode();
+const startupParams = new URL(window.location.href).searchParams;
+if (dashboardContextKeys.some((key) => startupParams.has(key))) {
+  mode.value = "existing-draft";
+  showModeFields();
+  rememberChoices();
+  syncControls();
+  const target = dashboardDraftTarget(startupParams);
+  if (target) loadDashboardDraft(target);
+  else draftStatus("Invalid Draft link. Reload lists to choose a Draft or return to Dashboard.");
+} else {
+  updateMode();
+}

@@ -11,6 +11,21 @@
     ["idleSeconds", 0, 86400, "Idle: {0}"],
   ];
   let generation = 0, controller, healthController;
+  function draftLink(version) {
+    if (version.state !== "Draft" || typeof version.createdAt !== "string" ||
+        !/^\d{4}-\d{2}-\d{2}T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d{1,9})?(?:Z|[+-]\d{2}:\d{2})$/.test(version.createdAt) ||
+        !Number.isFinite(Date.parse(version.createdAt))) return null;
+    const date = version.createdAt.slice(0, 10);
+    if (new Date(date).toISOString().slice(0, 10) !== date) return null;
+    const query = new URLSearchParams({
+      workspaceId: workspace.value, configurationId: configuration.value,
+      versionId: version.id, createdAt: version.createdAt,
+    });
+    const link = document.createElement("a");
+    link.href = `/?${query}`;
+    show(link, "Open in Studio");
+    return link;
+  }
   class ViewError extends Error {
     constructor(copy) { super(); this.copy = copy; }
   }
@@ -131,7 +146,14 @@
     if (!data.length) versionsMessage("No versions in this configuration.");
     for (const v of data) {
       const row = document.createElement("tr");
-      for (const text of [message("v{0} · ID {1}", v.number, v.id), v.state, v.listener && v.listener.host && v.listener.port ? message("{0} / {1}", v.listener.host, v.listener.port) : "Unavailable", message("{0}", timestamp(v.updatedAt))]) {
+      const versionCell = document.createElement("td");
+      const versionLabel = document.createElement("span");
+      show(versionLabel, message("v{0} · ID {1}", v.number, v.id));
+      versionCell.append(versionLabel);
+      const link = draftLink(v);
+      if (link) versionCell.append(document.createElement("br"), link);
+      row.append(versionCell);
+      for (const text of [v.state, v.listener && v.listener.host && v.listener.port ? message("{0} / {1}", v.listener.host, v.listener.port) : "Unavailable", message("{0}", timestamp(v.updatedAt))]) {
         const cell = document.createElement("td"); show(cell, text); row.append(cell);
       }
       row.append(timeoutsCell(v.listener?.timeouts));
