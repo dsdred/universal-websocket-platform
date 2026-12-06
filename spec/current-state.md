@@ -1,6 +1,12 @@
 # Текущее состояние
 
-[TASK-157](../docs/tasks/TASK-157-OPEN-DASHBOARD-DRAFT.md) — локальная реализация.
+[TASK-158](../docs/tasks/TASK-158-DASHBOARD-VERSION-HISTORY.md) — локальная реализация.
+В Dashboard история выбранной Configuration отсортирована по номеру версии
+по убыванию. Фильтр All / Draft / Published / Archived работает по загруженным
+данным. Смена Workspace или Configuration возвращает All, а Refresh той же
+Configuration сохраняет фильтр. Поддерживаются EN/RU и Open in Studio из Draft.
+
+[TASK-157](../docs/tasks/TASK-157-OPEN-DASHBOARD-DRAFT.md) опубликована через PR #170.
 Из строки Draft в Dashboard можно открыть точную версию в Studio. Studio свежими
 GET проверяет родителей, ID и время создания версии, состояние Draft и загружает
 сохранённые адрес, порт и таймауты Listener. Ссылка поддерживает прямой вход и reload.

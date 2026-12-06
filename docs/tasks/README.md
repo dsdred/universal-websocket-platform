@@ -1,5 +1,7 @@
 # Task Records
 
+[TASK-158 — История версий в Dashboard](TASK-158-DASHBOARD-VERSION-HISTORY.md) — `In Progress`.
+
 [TASK-157 — Открытие существующего Draft из Dashboard](TASK-157-OPEN-DASHBOARD-DRAFT.md) — `In Progress`.
 
 TASK-156 опубликована через PR #169, TASK-155 через PR #168.

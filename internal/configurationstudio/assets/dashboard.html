@@ -79,8 +79,15 @@
           <section id="configurations" class="card"><h2 data-i18n>Configurations</h2><label for="configuration" data-i18n>Configuration in selected workspace</label><select id="configuration" disabled><option value="" data-i18n>Select a workspace</option></select><p id="configuration-meta" class="muted" data-i18n>Not loaded</p></section>
         </div>
         <section class="card versions" aria-labelledby="versions-heading">
-          <div class="card-heading"><h2 id="versions-heading" data-i18n>Versions</h2><span id="version-count" class="muted" data-i18n>Select a configuration</span></div>
+          <div class="card-heading"><h2 id="versions-heading" data-i18n>Versions</h2><span id="version-count" class="muted" role="status" data-i18n>Select a configuration</span></div>
           <p class="muted" data-i18n>Listener values are configuration settings, not live endpoint checks. Resource timestamps are supplied by the API.</p>
+          <label for="version-filter" data-i18n>Filter by state</label>
+          <select id="version-filter" disabled>
+            <option value="all" data-i18n>All</option>
+            <option value="Draft" data-i18n>Draft</option>
+            <option value="Published" data-i18n>Published</option>
+            <option value="Archived" data-i18n>Archived</option>
+          </select>
           <div class="table-scroll" role="region" data-i18n-label aria-label="Configuration versions" tabindex="0">
             <table>
               <thead>

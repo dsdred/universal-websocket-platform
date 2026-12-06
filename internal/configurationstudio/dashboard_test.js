@@ -44,7 +44,13 @@ const deferred = () => {
 };
 async function settle() { for (let i = 0; i < 8; i++) await new Promise(setImmediate); }
 function start(routes = {}, storage = new Map()) {
-  const nodes = Object.fromEntries(["control-language", "control-language-code", "workspace", "configuration", "versions", "version-count", "workspace-meta", "configuration-meta", "health-status", "health-time", "browser", "refresh", "data-status"].map((id) => [id, new Element(["workspace", "configuration"].includes(id) ? "select" : "div")]));
+  const nodes = Object.fromEntries(["control-language", "control-language-code", "workspace", "configuration", "version-filter", "versions", "version-count", "workspace-meta", "configuration-meta", "health-status", "health-time", "browser", "refresh", "data-status"].map((id) => [id, new Element(["workspace", "configuration", "version-filter"].includes(id) ? "select" : "div")]));
+  for (const value of ["all", "Draft", "Published", "Archived"]) {
+    const option = new Element("option");
+    option.value = value;
+    nodes["version-filter"].append(option);
+  }
+  nodes["version-filter"].value = "all";
   nodes.refresh.setAttribute("aria-label", "Refresh");
   nodes.refresh.setAttribute("data-i18n-label", "");
   nodes.refresh.setAttribute("data-tooltip", "Refresh");
@@ -126,6 +132,149 @@ function timeoutLines(row) {
   assert.equal(row.children.length, 5);
   return row.children[4].children.map((line) => line.textContent);
 }
+
+test("version history sorts numerically, filters all states and keeps exact Draft links in EN/RU", async () => {
+  const versions = `${base}/1/configurations/3/versions`;
+  const createdAt = "2026-01-02T03:04:05.123456789+05:00";
+  const data = [
+    { ...versionWithTimeouts(91, 2, "Published"), updatedAt: "2026-03-04T00:00:00Z" },
+    { ...versionWithTimeouts(22, 10, "Draft"), createdAt, updatedAt: "2026-01-03T00:00:00Z" },
+    { ...versionWithTimeouts(81, 1, "Archived"), updatedAt: "2026-04-04T00:00:00Z" },
+    { ...versionWithTimeouts(40, 4, "Draft"), createdAt, updatedAt: "2026-02-04T00:00:00Z" },
+  ];
+  const app = populated({ [versions]: data });
+  const table = app.nodes.versions;
+  const numbers = () => table.children.map((row) => row.children[0].children[0].textContent.split(" ")[0]);
+  const links = () => table.children.flatMap((row) => row.children[0].children.filter((child) => child.tag === "a"));
+  assert.equal(app.nodes["version-filter"].disabled, true);
+  await settle();
+  await app.select("workspace", "1");
+  await app.select("configuration", "3");
+  assert.equal(app.nodes["version-filter"].value, "all");
+  assert.deepEqual(numbers(), ["v10", "v4", "v2", "v1"]);
+  assert.deepEqual(data.map(({ number }) => number), [2, 10, 1, 4]);
+  const requests = app.requests.length;
+  for (const [state, expected] of [["Published", "v2"], ["Archived", "v1"]]) {
+    await app.select("version-filter", state);
+    assert.deepEqual(numbers(), [expected]);
+    assert.equal(links().length, 0);
+  }
+  await app.select("version-filter", "Draft");
+  assert.deepEqual(numbers(), ["v10", "v4"]);
+  assert.match(app.nodes["version-count"].textContent, /2 of 4/);
+  const urls = links().map((link) => new URL(link.href, "http://localhost"));
+  assert.deepEqual(urls.map((url) => Object.fromEntries(url.searchParams)), [
+    { workspaceId: "1", configurationId: "3", versionId: "22", createdAt },
+    { workspaceId: "1", configurationId: "3", versionId: "40", createdAt },
+  ]);
+  await app.nodes["control-language"].fire("click");
+  assert.equal(app.nodes["version-filter"].value, "Draft");
+  assert.deepEqual(links().map((link) => link.textContent), ["Открыть в Studio", "Открыть в Studio"]);
+  assert.deepEqual(links().map((link) => new URL(link.href, "http://localhost").href), urls.map((url) => url.href));
+  assert.match(app.nodes["version-count"].textContent, /2 из 4/);
+  await app.select("version-filter", "all");
+  assert.equal(table.children.length, 4);
+  assert.equal(app.requests.length, requests);
+});
+
+test("zero matches is distinct from an empty Configuration and Refresh keeps the selected filter", async () => {
+  const versions = `${base}/1/configurations/3/versions`;
+  const app = populated();
+  await settle();
+  await app.select("workspace", "1");
+  await app.select("configuration", "3");
+  const requests = app.requests.length;
+  await app.select("version-filter", "Archived");
+  assert.match(app.nodes.versions.textContent, /No versions match the selected state/);
+  assert.match(app.nodes["version-count"].textContent, /0 of 1/);
+  assert.equal(app.nodes["version-filter"].disabled, false);
+  await app.nodes["control-language"].fire("click");
+  assert.match(app.nodes.versions.textContent, /Нет версий с выбранным состоянием/);
+  assert.match(app.nodes["version-count"].textContent, /0 из 1/);
+  await app.nodes["control-language"].fire("click");
+  assert.equal(app.requests.length, requests);
+
+  app.routes[versions] = [];
+  await app.refresh();
+  assert.equal(app.nodes["version-filter"].value, "Archived");
+  assert.equal(app.nodes["version-filter"].disabled, true);
+  assert.match(app.nodes.versions.textContent, /No versions in this configuration/);
+  assert.match(app.nodes["version-count"].textContent, /^0 versions/);
+  app.routes[versions] = [versionWithTimeouts(5, 3, "Archived"), versionWithTimeouts(6, 4, "Draft")];
+  await app.refresh();
+  assert.equal(app.nodes["version-filter"].value, "Archived");
+  assert.match(app.nodes.versions.textContent, /v3 .*Archived/);
+  assert.doesNotMatch(app.nodes.versions.textContent, /Draft/);
+  app.routes[`${base}/1/configurations`] = [];
+  await app.refresh();
+  assert.equal(app.nodes["version-filter"].value, "all");
+  assert.equal(app.nodes["version-filter"].disabled, true);
+});
+
+test("Refresh rejects unsupported rows even when the selected filter would hide them", async () => {
+  const versions = `${base}/1/configurations/3/versions`;
+  const app = populated();
+  await settle();
+  await app.select("workspace", "1");
+  await app.select("configuration", "3");
+  await app.select("version-filter", "Published");
+  app.routes[versions] = [versionWithTimeouts(4, 2, "Published"), versionWithTimeouts(5, 3, "Validated")];
+  await app.refresh();
+  assert.match(app.nodes["data-status"].textContent, /Unsupported response/);
+  assert.match(app.nodes.versions.textContent, /Data unavailable/);
+  assert.equal(app.nodes["version-filter"].disabled, true);
+  await app.select("version-filter", "all");
+  assert.match(app.nodes.versions.textContent, /Data unavailable/);
+});
+
+test("changing Workspace immediately clears Draft links and resets the version filter", async () => {
+  const pendingConfigurations = deferred();
+  const draft = { ...versionWithTimeouts(4, 1, "Draft"), createdAt: "2026-01-02T03:04:05Z" };
+  const app = populated({
+    [`${base}/1/configurations/3/versions`]: [draft],
+    [`${base}/2/configurations`]: () => pendingConfigurations.promise,
+    [`${base}/2/configurations/8/versions`]: [versionWithTimeouts(6, 2, "Published", null, 8)],
+  });
+  await settle();
+  await app.select("workspace", "1");
+  await app.select("configuration", "3");
+  await app.select("version-filter", "Draft");
+  assert.match(app.nodes.versions.textContent, /Open in Studio/);
+
+  const pending = app.select("workspace", "2");
+  assert.equal(app.nodes["version-filter"].value, "all");
+  assert.equal(app.nodes["version-filter"].disabled, true);
+  assert.equal(app.nodes.versions.children[0].children[0].colSpan, 5);
+  assert.doesNotMatch(app.nodes.versions.textContent, /Open in Studio/);
+  pendingConfigurations.resolve([{ id: 8, workspaceId: 2, name: "other" }]);
+  await pending;
+  await app.select("configuration", "8");
+  assert.equal(app.nodes["version-filter"].value, "all");
+  assert.match(app.nodes.versions.textContent, /Published/);
+});
+
+test("an aborted Workspace load cannot clear a newer Configuration history or request it again", async () => {
+  const late = deferred();
+  const app = populated({
+    [`${base}/1/configurations`]: () => late.promise,
+    [`${base}/2/configurations`]: [{ id: 8, workspaceId: 2, name: "new" }],
+    [`${base}/2/configurations/8/versions`]: [versionWithTimeouts(10, 4, "Draft", null, 8)],
+  });
+  await settle();
+  const old = app.select("workspace", "1");
+  await app.select("workspace", "2");
+  await app.select("configuration", "8");
+  await app.select("version-filter", "Draft");
+  const requests = app.requests.length;
+  late.resolve([{ id: 3, workspaceId: 1, name: "old" }]);
+  await old;
+
+  assert.equal(app.nodes.configuration.value, "8");
+  assert.match(app.nodes.versions.textContent, /v4/);
+  assert.equal(app.nodes["version-filter"].value, "Draft");
+  assert.equal(app.nodes["version-filter"].disabled, false);
+  assert.equal(app.requests.length, requests);
+});
 
 test("initial load is GET-only, empty is explicit, no polling, Refresh performs new reads", async () => {
   const app = start();
@@ -223,8 +372,8 @@ test("saved timeouts use each version's values and include all valid range bound
   await app.select("configuration", "3");
   assert.deepEqual(app.requests.slice(before).map(({ url, options }) => [url, options.method]), [[versions, "GET"]]);
   const rows = app.nodes.versions.children;
-  assert.deepEqual(rows.map((row) => row.children[1].textContent), ["Archived", "Published", "Draft"]);
-  assert.deepEqual(rows.map(timeoutLines), [
+  assert.deepEqual(rows.map((row) => row.children[1].textContent), ["Draft", "Published", "Archived"]);
+  assert.deepEqual([...rows].reverse().map(timeoutLines), [
     ["Handshake: 1 s", "Read: 0 s (off)", "Write: 1 s", "Idle: 0 s (off)"],
     ["Handshake: 300 s", "Read: 86400 s", "Write: 300 s", "Idle: 86400 s"],
     ["Handshake: 37 s", "Read: 41 s", "Write: 53 s", "Idle: 97 s"],
@@ -246,7 +395,7 @@ test("saved timeouts handle absent blocks and validate each field independently"
   await settle();
   await app.select("workspace", "1");
   await app.select("configuration", "3");
-  const rows = app.nodes.versions.children;
+  const rows = [...app.nodes.versions.children].reverse();
   const unavailable = ["Handshake: Unavailable", "Read: Unavailable", "Write: Unavailable", "Idle: Unavailable"];
   assert.equal(rows.length, 8);
   assert.deepEqual(rows.slice(0, 6).map(timeoutLines), Array(6).fill(unavailable));
@@ -268,9 +417,11 @@ test("Refresh replaces saved values and a late versions response cannot overwrit
   await app.select("configuration", "3");
   assert.equal(timeoutLines(app.nodes.versions.children[0])[0], "Handshake: 37 s");
 
+  await app.select("version-filter", "Draft");
   app.routes[first] = [versionWithTimeouts(4, 1, "Draft", { handshakeSeconds: 53 })];
   await app.refresh();
   assert.equal(app.nodes.configuration.value, "3");
+  assert.equal(app.nodes["version-filter"].value, "Draft");
   assert.equal(timeoutLines(app.nodes.versions.children[0])[0], "Handshake: 53 s");
 
   const late = deferred();
@@ -280,10 +431,13 @@ test("Refresh replaces saved values and a late versions response cannot overwrit
   assert.match(app.nodes.versions.textContent, /Loading versions/);
   assert.equal(app.nodes.versions.children[0].children[0].colSpan, 5);
   assert.doesNotMatch(app.nodes.versions.textContent, /53 s/);
+  assert.equal(app.nodes["version-filter"].disabled, true);
   await app.select("configuration", "8");
   late.resolve([versionWithTimeouts(4, 1, "Draft", { handshakeSeconds: 89 })]);
   await pending;
   assert.equal(app.nodes.configuration.value, "8");
+  assert.equal(app.nodes["version-filter"].value, "all");
+  assert.equal(app.nodes["version-filter"].disabled, false);
   assert.equal(timeoutLines(app.nodes.versions.children[0])[0], "Handshake: 47 s");
   assert.doesNotMatch(app.nodes.versions.textContent, /89 s/);
 });
