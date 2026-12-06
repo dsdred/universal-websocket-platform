@@ -386,7 +386,8 @@ function clearResult() {
   show(openCreatedDraftButton, "Open created Draft");
   result.hidden = true;
   show(resultState, "");
-  resultVersion.textContent = resultURL.textContent = "";
+  resultVersion.textContent = "";
+  show(resultURL, "");
 }
 function placeholder(select, label) {
   const option = document.createElement("option");
@@ -614,6 +615,12 @@ function versionResponse(version, configurationID, state, versionID) {
       !Number.isSafeInteger(version.number) || version.number < 1 || (versionID !== undefined && requiredID(version.id) !== versionID)) throw new LocalError("Unexpected version response or scope.");
   requiredID(version.id);
 }
+function isWildcardListenerHost(host) {
+  if (host === "0.0.0.0") return true;
+  if (!host.includes(":") || !validIPv6(host)) return false;
+  const { hostname } = new URL(`ws://[${host}]`);
+  return hostname === "[::]" || hostname === "[::ffff:0:0]";
+}
 function preliminaryURL(host, port) {
   const renderedHost = host.includes(":") ? `[${host}]` : host;
   return `ws://${renderedHost}:${port}/ws`;
@@ -627,7 +634,9 @@ function showVersion(version, published) {
   if (published) {
     const listener = version.listener;
     if (!listener || typeof listener.host !== "string" || !listener.host || !Number.isInteger(listener.port) || listener.port < 1 || listener.port > 65535 || !listener.tls || listener.tls.enabled !== false) throw new LocalError("Unexpected listener response.");
-    resultURL.textContent = preliminaryURL(listener.host, listener.port);
+    show(resultURL, isWildcardListenerHost(listener.host)
+      ? "This listener binds to all interfaces. Use an address the WebSocket client can reach."
+      : message("{0}", preliminaryURL(listener.host, listener.port)));
   }
   result.hidden = false;
   setStatus(published ? "Configuration version published. Published does not mean Running." : "Draft created. It has not been configured or published by Studio.", "success");

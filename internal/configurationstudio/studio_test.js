@@ -30,7 +30,7 @@ class Element {
 const reply = (payload, status = 200) => ({ status, json: async () => payload });
 const deferred = () => { let resolve; const promise = new Promise((yes) => { resolve = yes; }); return { resolve, promise }; };
 async function settle() { for (let i = 0; i < 8; i++) await new Promise(setImmediate); }
-function start(route, storage = new Map()) {
+function start(route, storage = new Map(), origin = "http://localhost") {
   const ids = ["studio-confirmation", "confirmation-cancel", "confirmation-accept", "confirmation-title", "confirmation-message", "confirmation-warning", "navigation-toggle", "control-language", "control-language-code", "configuration-form", "creation-mode", "existing-workspace", "existing-configuration", "submit-button", "flow-status", "result", "result-heading", "result-url-warning", "result-state", "result-version", "result-url", "reload-lists", "workspace-name", "configuration-name", "listener-host", "listener-host-error", "listener-port", "listener-port-error", "list-status", "existing-resources", "configuration-choice", "workspace-fields", "configuration-fields", "listener-fields", "result-url-row", "start-another", "existing-draft", "draft-fields", "draft-status", "reload-draft", "publish-draft", "draft-section", "timeout-fields", "timeout-handshake", "timeout-read", "timeout-write", "timeout-idle"];
   ids.push(...timeoutIDs.map((id) => `${id}-error`));
   ids.push("open-created-draft", "check-saved-version", "workspace-name-error", "configuration-name-error", "retry-configurations");
@@ -63,7 +63,7 @@ function start(route, storage = new Map()) {
   const environment = vm.createContext({
     URL,
     window: {
-      location: { href: "http://localhost/", origin: "http://localhost", pathname: "/", search: "", assign(url) {
+      location: { href: origin + "/", origin, pathname: "/", search: "", assign(url) {
         navigationAttempts.push(url);
         if (navigation.fail) throw new Error("navigation failed");
       } },
@@ -1748,6 +1748,111 @@ test("configuration creation accepts IPv6 and keeps its original publish sequenc
   assert.deepEqual(listener, { host: "2001:db8::1", port: 65535 });
   assert.deepEqual(mutations(app).map(({ options }) => options.method), ["POST", "POST", "POST", "PUT", "POST"]);
   assert.equal(app.nodes["result-url"].textContent, "ws://[2001:db8::1]:65535/ws");
+});
+
+function previewRoutes(publishedListener = (listener) => listener) {
+  let listener;
+  return (url, options) => {
+    if (url.endsWith("/listener")) {
+      listener = JSON.parse(options.body);
+      return reply(version("Draft", { listener }));
+    }
+    if (url.endsWith("/publish")) return reply(version("Published", { listener: publishedListener(listener) }));
+    return routes(url, options);
+  };
+}
+
+const wildcardPreview = "This listener binds to all interfaces. Use an address the WebSocket client can reach.";
+const wildcardPreviewRU = "Listener привязан ко всем интерфейсам. Используйте адрес, доступный WebSocket-клиенту.";
+
+for (const [host, origin] of [
+  ["0.0.0.0", "http://localhost"],
+  ["::", "https://control.example.test:8443"],
+  ["0:0:0:0:0:0:0:0", "http://localhost"],
+  ["0000::0000", "http://localhost"],
+  ["::ffff:0.0.0.0", "http://localhost"],
+  ["0:0:0:0:0:FFFF:0000:0000", "http://localhost"],
+]) test(`wildcard Preview for ${host} at ${origin} preserves published bind values`, async () => {
+  const app = start(previewRoutes(), new Map(), origin);
+  if (origin.startsWith("https:")) {
+    await app.select("creation-mode", "new-configuration");
+    await app.select("existing-workspace", "1");
+  }
+  await listenerInput(app, "host", host);
+  await listenerInput(app, "port", "65535");
+  await app.submit();
+
+  assert.deepEqual(JSON.parse(mutations(app).find(({ options }) => options.method === "PUT").options.body), { host, port: 65535 });
+  assert.equal(app.nodes["listener-host"].value, host);
+  assert.equal(app.nodes["listener-port"].value, "65535");
+  assert.equal(app.nodes["result-state"].textContent, "Published");
+  assert.equal(app.nodes["result-version"].textContent, "1");
+  assert.equal(app.nodes["result-url-row"].hidden, false);
+  assert.equal(app.nodes["result-url-warning"].hidden, false);
+  assert.equal(app.nodes["result-url"].textContent, wildcardPreview);
+  assert.ok(app.requests.every(({ url }) => url.startsWith(base)));
+  assert.deepEqual(app.navigationAttempts, []);
+});
+
+test("specific Preview preserves the publish response address, scheme, port and path", async () => {
+  for (const [host, port, authority] of [
+    ["192.0.2.10", 1, "192.0.2.10"],
+    ["::1", 65535, "[::1]"],
+    ["2001:DB8::1", 8081, "[2001:DB8::1]"],
+    ["::ffff:192.0.2.128", 8081, "[::ffff:192.0.2.128]"],
+    ["App-1.example.", 8081, "App-1.example."],
+    ["0", 8081, "0"],
+  ]) {
+    const app = start(previewRoutes(() => ({ host, port })), new Map(), "https://control.example.test:8443");
+    await app.submit();
+    assert.deepEqual(JSON.parse(mutations(app).find(({ options }) => options.method === "PUT").options.body),
+      { host: "127.0.0.1", port: 8080 });
+    assert.equal(app.nodes["result-url"].textContent, `ws://${authority}:${port}/ws`);
+    assert.equal(app.nodes["result-state"].textContent, "Published");
+  }
+});
+
+test("Preview replaces the localized wildcard guidance and URL in successive results", async () => {
+  const app = start(previewRoutes());
+  const preview = app.nodes["result-url"];
+  const toggle = async (expected) => {
+    const before = app.requests.length;
+    await app.nodes["control-language"].fire("click");
+    assert.equal(preview.textContent, expected);
+    assert.equal(app.requests.length, before);
+  };
+
+  await listenerInput(app, "host", "0.0.0.0");
+  await app.submit();
+  assert.equal(preview.textContent, wildcardPreview);
+  await toggle(wildcardPreviewRU);
+
+  await app.again();
+  assert.equal(preview.textContent, "");
+  await toggle("");
+  await listenerInput(app, "host", "2001:db8::1");
+  await app.submit();
+  const url = "ws://[2001:db8::1]:8080/ws";
+  assert.equal(preview.textContent, url);
+  await toggle(url);
+
+  await app.again();
+  await listenerInput(app, "host", "::");
+  await app.submit();
+  assert.equal(preview.textContent, wildcardPreviewRU);
+  await toggle(wildcardPreview);
+});
+
+test("an unexpected TLS publish response still leaves the Preview hidden", async () => {
+  for (const tls of [{ enabled: true }, {}]) {
+    const app = start(previewRoutes((listener) => ({ ...listener, tls })));
+    await listenerInput(app, "host", "::");
+    await app.submit();
+    assert.equal(app.nodes["result-url-row"].hidden, true);
+    assert.equal(app.nodes["result-url"].textContent, "");
+    assert.match(app.nodes["flow-status"].textContent, /outcome unknown/i);
+    assert.equal(mutations(app).filter(({ url }) => url.endsWith("/publish")).length, 1);
+  }
 });
 
 function fieldRejection(field, message) {
