@@ -8,6 +8,8 @@ const form = $("configuration-form");
 const mode = $("creation-mode");
 const workspaceChoice = $("existing-workspace");
 const configurationChoice = $("existing-configuration");
+const retryConfigurationsButton = $("retry-configurations");
+const listStatus = $("list-status");
 const draftChoice = $("existing-draft");
 const sectionChoice = $("draft-section");
 const timeoutFields = [
@@ -35,6 +37,8 @@ const controls = [mode, workspaceChoice, configurationChoice, $("reload-lists"),
 let busy = false, locked = false, loading = false, listGeneration = 0, listController;
 let workspaces = new Map(), configurations = new Map(), drafts = new Map();
 let draftDiscoveryFailed = false;
+let configurationListFailure = null;
+let configurationRetryPending = false;
 let createdDraft = null;
 let createPublishRecovery = null, createPublishRead = null;
 let openedDraft = null, saveUnknown = false;
@@ -390,10 +394,15 @@ function placeholder(select, label) {
   select.replaceChildren(option);
 }
 function clearConfigurations() {
+  configurationListFailure = null;
   configurations = new Map();
   placeholder(configurationChoice, "Select a Configuration");
   clearDrafts();
   clearResult();
+}
+function canRetryConfigurations() {
+  return configurationListFailure && !configurationListFailure.unavailable &&
+    String(configurationListFailure.workspaceID) === workspaceChoice.value;
 }
 function syncControls() {
   for (const control of controls) control.disabled = busy || locked || !!publicationRecovery;
@@ -403,7 +412,11 @@ function syncControls() {
     else button.removeAttribute("aria-disabled");
   }
   startAnotherButton.disabled = busy;
-  workspaceChoice.disabled ||= loading || workspaces.size === 0;
+  workspaceChoice.disabled ||= (loading && !configurationRetryPending) || workspaces.size === 0;
+  retryConfigurationsButton.hidden = !canRetryConfigurations();
+  retryConfigurationsButton.disabled = busy || locked || !!publicationRecovery || (loading && !configurationRetryPending);
+  if (configurationRetryPending) retryConfigurationsButton.setAttribute("aria-disabled", "true");
+  else retryConfigurationsButton.removeAttribute("aria-disabled");
   configurationChoice.disabled ||= (loading && !draftDiscoveryFailed) || configurations.size === 0;
   submitButton.disabled ||= loading;
   draftChoice.disabled = busy || locked || loading || !!publicationRecovery || drafts.size === 0;
@@ -428,6 +441,7 @@ function invalidateLists() {
   listGeneration++;
   if (listController) listController.abort();
   loading = false;
+  configurationRetryPending = false;
 }
 async function requestJSON(path, method, expectedStatus, body, signal) {
   const controller = signal ? null : new AbortController();
@@ -486,13 +500,14 @@ function fill(select, items, label) {
     select.append(option);
   }
 }
-async function loadLists(workspaceID) {
+async function loadLists(workspaceID, retry = false) {
   invalidateLists();
   const generation = listGeneration;
   listController = new AbortController();
   const timer = setTimeout(() => listController && generation === listGeneration && listController.abort(), 10000);
   loading = true;
-  show($("list-status"), "Loading resources…");
+  configurationRetryPending = retry;
+  show(listStatus, retry ? "Retrying Configurations…" : "Loading resources…");
   syncControls();
   try {
     const path = workspaceID === undefined ? "/api/v1/workspaces" : `/api/v1/workspaces/${workspaceID}/configurations`;
@@ -505,16 +520,30 @@ async function loadLists(workspaceID) {
     } else {
       configurations = items;
       fill(configurationChoice, items, "Select a Configuration");
+      configurationListFailure = null;
     }
-    show($("list-status"), items.size ? "Select a resource to continue." : workspaceID === undefined
+    show(listStatus, items.size ? "Select a resource to continue." : workspaceID === undefined
       ? "No Workspaces. Choose New Workspace and Configuration to create one."
       : "No Configurations. Choose New Configuration in existing Workspace to create one.");
-  } catch (_) {
+  } catch (error) {
     if (generation !== listGeneration) return;
-    show($("list-status"), "Resources unavailable or invalid. Reload lists to try again.");
+    if (workspaceID === undefined) {
+      show(listStatus, "Resources unavailable or invalid. Reload lists to try again.");
+    } else {
+      const unavailable = error instanceof RequestError && error.status === 404 && error.code === "workspace_not_found";
+      configurationListFailure = { workspaceID, unavailable };
+      show(listStatus, unavailable ? "The selected Workspace is no longer available. Choose another Workspace or reload lists."
+        : "Could not load Configurations. Use Retry Configurations to try again.");
+    }
   } finally {
     clearTimeout(timer);
-    if (generation === listGeneration) { loading = false; syncControls(); }
+    if (generation === listGeneration) {
+      const restoreFocus = retry && !canRetryConfigurations() && document.activeElement === retryConfigurationsButton;
+      loading = false;
+      configurationRetryPending = false;
+      syncControls();
+      if (restoreFocus) (configurationChoice.disabled ? listStatus : configurationChoice).focus();
+    }
   }
 }
 function showModeFields() {
@@ -544,7 +573,8 @@ guardChoice(workspaceChoice, () => {
   invalidateLists(); clearConfigurations();
   rememberChoices();
   setStatus("Ready."); syncControls();
-  if ((mode.value === "existing-configuration" || editing()) && workspaceChoice.value) {
+  if (mode.value === "existing-configuration" || editing()) {
+    if (!workspaceChoice.value) { show(listStatus, "Select a resource to continue."); return; }
     try { return loadLists(selectedID(workspaceChoice, workspaces)); }
     catch (error) { setStatus(error.copy, "error"); }
   }
@@ -559,6 +589,16 @@ $("reload-lists").addEventListener("click", (event) => requestAction(event.curre
   rememberChoices();
   return loadLists();
 }));
+retryConfigurationsButton.addEventListener("click", (event) => {
+  if (loading || !canRetryConfigurations()) return;
+  return requestAction(event.currentTarget, () => {
+    if (loading || !canRetryConfigurations()) return;
+    let workspaceID;
+    try { workspaceID = selectedID(workspaceChoice, workspaces); }
+    catch (error) { setStatus(error.copy, "error"); return; }
+    return loadLists(workspaceID, true);
+  });
+});
 function inputValues(names, listener) {
   if (!["new-workspace", "new-configuration", "existing-configuration"].includes(mode.value)) throw new LocalError("Select an action.");
   const values = { mode: mode.value };

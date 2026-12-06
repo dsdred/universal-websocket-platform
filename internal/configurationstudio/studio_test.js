@@ -33,8 +33,10 @@ async function settle() { for (let i = 0; i < 8; i++) await new Promise(setImmed
 function start(route, storage = new Map()) {
   const ids = ["studio-confirmation", "confirmation-cancel", "confirmation-accept", "confirmation-title", "confirmation-message", "confirmation-warning", "navigation-toggle", "control-language", "control-language-code", "configuration-form", "creation-mode", "existing-workspace", "existing-configuration", "submit-button", "flow-status", "result", "result-heading", "result-url-warning", "result-state", "result-version", "result-url", "reload-lists", "workspace-name", "configuration-name", "listener-host", "listener-host-error", "listener-port", "listener-port-error", "list-status", "existing-resources", "configuration-choice", "workspace-fields", "configuration-fields", "listener-fields", "result-url-row", "start-another", "existing-draft", "draft-fields", "draft-status", "reload-draft", "publish-draft", "draft-section", "timeout-fields", "timeout-handshake", "timeout-read", "timeout-write", "timeout-idle"];
   ids.push(...timeoutIDs.map((id) => `${id}-error`));
-  ids.push("open-created-draft", "check-saved-version", "workspace-name-error", "configuration-name-error");
+  ids.push("open-created-draft", "check-saved-version", "workspace-name-error", "configuration-name-error", "retry-configurations");
   const nodes = Object.fromEntries(ids.map((id) => [id, Object.assign(new Element(), { id })]));
+  nodes["retry-configurations"].textContent = "Retry Configurations";
+  nodes["retry-configurations"].setAttribute("data-i18n", "");
   nodes["open-created-draft"].textContent = "Open created Draft";
   nodes["open-created-draft"].setAttribute("data-i18n", "");
   nodes["check-saved-version"].textContent = "Check saved version";
@@ -769,7 +771,10 @@ test("Open created Draft reports a localized read failure and can retry without 
 });
 test("new Configuration uses selected Workspace and original publish steps", async () => {
   const app = start(routes); await app.select("creation-mode", "new-configuration");
-  await app.select("existing-workspace", "1"); await app.submit();
+  await app.select("existing-workspace", "1");
+  assert.deepEqual(app.requests.map(({ url, options }) => [options.method, url]), [["GET", base]]);
+  assert.equal(app.nodes["retry-configurations"].hidden, true);
+  await app.submit();
   assert.equal(mutations(app).length, 4);
   assert.equal(mutations(app)[0].url, `${base}/1/configurations`);
   assert.equal(app.nodes["result-state"].textContent, "Published");
@@ -829,10 +834,231 @@ test("empty Workspace and Configuration lists explain next action", async () => 
   await app.select("creation-mode", "existing-configuration"); await app.select("existing-workspace", "1");
   assert.match(app.nodes["list-status"].textContent, /No Configurations/);
 });
+const scopedConfigurations = (workspaceID) => `${base}/${workspaceID}/configurations`;
+const configurationModes = ["existing-configuration", "existing-draft"];
+const missingWorkspace = () => reply({ error: { code: "workspace_not_found" } }, 404);
+
+for (const mode of configurationModes) {
+  test(`Retry Configurations keeps ${mode} scoped and deduplicates clicks`, async () => {
+    const response = deferred();
+    const scoped = scopedConfigurations(1);
+    let attempts = 0;
+    const app = start((url, options) => url === scoped
+      ? (++attempts === 1 ? reply({}, 503) : response.promise) : routes(url, options));
+    await app.select("creation-mode", mode);
+    await app.select("existing-workspace", "1");
+    const { nodes, requests, document } = app;
+    const retry = nodes["retry-configurations"];
+    assert.equal(retry.hidden, false);
+    assert.equal(retry.disabled, false);
+    assert.equal(nodes["list-status"].textContent, "Could not load Configurations. Use Retry Configurations to try again.");
+    document.activeElement = retry;
+    const pending = retry.fire("click");
+    assert.equal(retry.attributes["aria-disabled"], "true");
+    assert.equal(nodes["existing-workspace"].disabled, false);
+    for (const id of ["existing-configuration", "existing-draft", "submit-button", "publish-draft", "reload-draft"]) {
+      assert.equal(nodes[id].disabled, true, id);
+    }
+    await retry.fire("click");
+    await app.submit();
+    assert.equal(attempts, 2);
+    response.resolve(reply([{ id: 8, workspaceId: 1, name: "Recovered" }]));
+    await pending;
+    assert.equal(nodes["creation-mode"].value, mode);
+    assert.equal(nodes["existing-workspace"].value, "1");
+    assert.equal(nodes["existing-configuration"].value, "");
+    assert.equal(nodes["existing-configuration"].focused, true);
+    assert.equal(nodes["existing-configuration"].children[1].textContent, "Recovered (#8)");
+    assert.equal(retry.hidden, true);
+    assert.equal(retry.attributes["aria-disabled"], undefined);
+    assert.deepEqual(requests.map(({ url, options }) => [options.method, url]), [
+      ["GET", base], ["GET", scoped], ["GET", scoped],
+    ]);
+  });
+
+  for (const firstFailure of [true, false]) {
+    test(`typed missing Workspace in ${mode} on ${firstFailure ? "first read" : "retry"} is distinct and stays read-only`, async () => {
+      const scoped = scopedConfigurations(1);
+      let attempts = 0;
+      const app = start((url, options) => url === scoped
+        ? (++attempts === 1 && !firstFailure ? reply({}, 503) : missingWorkspace()) : routes(url, options));
+      await app.select("creation-mode", mode);
+      await app.select("existing-workspace", "1");
+      const { nodes, requests, document } = app;
+      const retry = nodes["retry-configurations"];
+      if (!firstFailure) {
+        document.activeElement = retry;
+        await retry.fire("click");
+        assert.equal(nodes["list-status"].focused, true);
+      }
+      assert.equal(nodes["list-status"].textContent, "The selected Workspace is no longer available. Choose another Workspace or reload lists.");
+      assert.equal(nodes["existing-workspace"].value, "1");
+      assert.equal(nodes["existing-configuration"].disabled, true);
+      assert.equal(retry.hidden, true);
+      const spent = requests.length;
+      await retry.fire("click");
+      await app.submit();
+      assert.equal(requests.length, spent);
+      if (firstFailure) {
+        await app.select("existing-workspace", "4");
+        assert.equal(nodes["existing-configuration"].disabled, false);
+        assert.equal(nodes["list-status"].textContent, "Select a resource to continue.");
+        assert.equal(requests.at(-1).url, scopedConfigurations(4));
+      } else {
+        await app.reload();
+        assert.equal(nodes["existing-workspace"].value, "");
+        assert.equal(requests.at(-1).url, base);
+      }
+      assert.equal(mutations(app).length, 0);
+    });
+  }
+}
+
+test("retry remains available after network, generic 404, timeout and invalid responses, then an empty list restores focus to status", async () => {
+  const scoped = scopedConfigurations(1);
+  let attempts = 0;
+  const app = start((url, options) => {
+    if (url !== scoped) return routes(url, options);
+    switch (++attempts) {
+      case 1: throw new TypeError("fetch failed");
+      case 2: return reply({ error: { code: "configuration_not_found" } }, 404);
+      case 3: return new Promise((resolve, reject) => {
+        options.signal.addEventListener("abort", () => reject(new Error("timed out")), { once: true });
+      });
+      case 4: return reply({ invalid: true });
+      case 5: return reply([{ id: 9, workspaceId: 4, name: "Wrong Workspace" }]);
+      default: return reply([]);
+    }
+  });
+  await app.select("creation-mode", "existing-draft");
+  await app.select("existing-workspace", "1");
+  const { nodes, document, requests, timers } = app;
+  const retry = nodes["retry-configurations"];
+  const listStatus = nodes["list-status"];
+  document.activeElement = retry;
+  const count = requests.length;
+  nodes["control-language"].fire("click");
+  assert.equal(document.documentElement.lang, "ru");
+  assert.equal(retry.textContent, "Повторить загрузку конфигураций");
+  assert.match(listStatus.textContent, /Не удалось загрузить конфигурации/);
+  assert.equal(requests.length, count);
+  for (const attempt of [2, 3, 4, 5]) {
+    const pending = retry.fire("click");
+    if (attempt === 3) {
+      assert.equal(timers.size, 1);
+      [...timers.values()][0]();
+    }
+    await pending;
+    assert.equal(retry.hidden, false);
+    assert.equal(retry.disabled, false);
+    assert.equal(retry.attributes["aria-disabled"], undefined);
+    assert.equal(nodes["existing-configuration"].disabled, true);
+    assert.match(listStatus.textContent, /Не удалось загрузить конфигурации/);
+    assert.equal(nodes["existing-workspace"].value, "1");
+  }
+  await retry.fire("click");
+  assert.equal(retry.hidden, true);
+  assert.equal(listStatus.focused, true);
+  assert.equal(nodes["existing-configuration"].disabled, true);
+  assert.match(listStatus.textContent, /^Конфигураций нет\./);
+  assert.deepEqual(requests.map(({ url, options }) => [options.method, url]),
+    [["GET", base], ...Array.from({ length: 6 }, () => ["GET", scoped])]);
+});
+
+for (const [label, late] of [
+  ["success", () => reply([{ id: 8, workspaceId: 1, name: "Old" }])],
+  ["503", () => reply({}, 503)],
+  ["404", missingWorkspace],
+]) test(`late Retry Configurations ${label} cannot change a newly selected Workspace`, async () => {
+  const scoped = scopedConfigurations(1);
+  let attempts = 0;
+  const response = deferred();
+  const app = start((url, options) => url === scoped
+    ? (++attempts === 1 ? reply({}, 503) : response.promise) : routes(url, options));
+  await app.select("creation-mode", "existing-draft");
+  await app.select("existing-workspace", "1");
+  const { nodes, document, requests } = app;
+  const retry = nodes["retry-configurations"];
+  document.activeElement = retry;
+  const pending = retry.fire("click");
+  const retrySignal = requests.at(-1).options.signal;
+  await app.select("existing-workspace", "4");
+  assert.equal(retrySignal.aborted, true);
+  const status = nodes["list-status"].textContent;
+  response.resolve(late());
+  await pending;
+  assert.equal(nodes["existing-workspace"].value, "4");
+  assert.equal(nodes["existing-configuration"].disabled, false);
+  assert.equal(nodes["existing-configuration"].children[1].textContent, "Configuration (#2)");
+  assert.equal(nodes["existing-configuration"].focused, undefined);
+  assert.equal(nodes["list-status"].focused, undefined);
+  assert.equal(nodes["list-status"].textContent, status);
+  assert.equal(retry.hidden, true);
+  assert.deepEqual(requests.map(({ url, options }) => [options.method, url]), [
+    ["GET", base], ["GET", scoped], ["GET", scoped], ["GET", scopedConfigurations(4)],
+  ]);
+});
+
+for (const missing of [false, true]) {
+  test(`clearing Workspace removes ${missing ? "the missing Workspace status" : "pending retry state"}`, async () => {
+    const scoped = scopedConfigurations(1);
+    let attempts = 0;
+    const response = deferred();
+    const app = start((url, options) => url === scoped
+      ? (missing ? missingWorkspace() : ++attempts === 1 ? reply({}, 503) : response.promise) : routes(url, options));
+    await app.select("creation-mode", "existing-configuration");
+    await app.select("existing-workspace", "1");
+    const { nodes, requests } = app;
+    const retry = nodes["retry-configurations"];
+    const pending = missing ? undefined : retry.fire("click");
+    const signal = requests.at(-1).options.signal;
+    await app.select("existing-workspace", "");
+    assert.equal(nodes["list-status"].textContent, "Select a resource to continue.");
+    assert.equal(retry.hidden, true);
+    assert.equal(retry.attributes["aria-disabled"], undefined);
+    assert.equal(nodes["existing-configuration"].disabled, true);
+    if (!missing) {
+      assert.equal(signal.aborted, true);
+      response.resolve(missingWorkspace());
+      await pending;
+      assert.equal(nodes["list-status"].textContent, "Select a resource to continue.");
+    }
+    assert.equal(requests.length, missing ? 2 : 3);
+    assert.equal(mutations(app).length, 0);
+  });
+}
+
+for (const leave of ["mode change", "Reload lists"]) {
+  test(`late Retry Configurations cannot revive its scope after ${leave}`, async () => {
+    const scoped = scopedConfigurations(1);
+    let attempts = 0;
+    const response = deferred();
+    const app = start((url, options) => url === scoped
+      ? (++attempts === 1 ? reply({}, 503) : response.promise) : routes(url, options));
+    await app.select("creation-mode", "existing-configuration");
+    await app.select("existing-workspace", "1");
+    const retry = app.nodes["retry-configurations"];
+    const pending = retry.fire("click");
+    const signal = app.requests.at(-1).options.signal;
+    if (leave === "mode change") await app.select("creation-mode", "new-configuration");
+    else await app.reload();
+    assert.equal(signal.aborted, true);
+    const status = app.nodes["list-status"].textContent;
+    response.resolve(missingWorkspace());
+    await pending;
+    assert.equal(app.nodes["existing-workspace"].value, "");
+    assert.equal(retry.hidden, true);
+    assert.equal(app.nodes["list-status"].textContent, status);
+    assert.equal(app.requests.filter(({ url }) => url === scoped).length, 2);
+    assert.equal(mutations(app).length, 0);
+  });
+}
+
 test("failed list is reloadable without mutations", async () => {
   let fail = true; const app = start((url, options) => fail ? Promise.reject(new TypeError("offline")) : routes(url, options));
   await app.select("creation-mode", "existing-configuration");
   assert.match(app.nodes["list-status"].textContent, /unavailable/);
+  assert.equal(app.nodes["retry-configurations"].hidden, true);
   fail = false; await app.reload();
   assert.equal(app.nodes["existing-workspace"].children.length, 3);
   assert.equal(mutations(app).length, 0);
