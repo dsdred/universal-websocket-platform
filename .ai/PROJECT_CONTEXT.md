@@ -8,7 +8,10 @@
 
 ## Текущее состояние
 
-Текущая локальная задача — [TASK-154](../docs/tasks/TASK-154-RETRY-CONFIGURATIONS.md), повтор загрузки Configurations в выбранном Workspace.
+Текущая локальная задача — [TASK-157](../docs/tasks/TASK-157-OPEN-DASHBOARD-DRAFT.md), открытие точного Draft в Studio из Dashboard.
+
+TASK-156 опубликована через PR #169, TASK-155 через PR #168,
+[TASK-154](../docs/tasks/TASK-154-RETRY-CONFIGURATIONS.md) через PR #167.
 
 [TASK-153](../docs/tasks/TASK-153-STUDIO-NAME-VALIDATION.md) опубликована через PR #166.
 

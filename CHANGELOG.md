@@ -8,6 +8,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- Dashboard links to the exact Draft in Configuration Studio. Opening the
+  link reads current saved settings without making any writes.
+
 - Configuration Studio can open the exact Draft from a successful Create Draft
   result after checking its current state.
 - Configuration Studio can publish a saved Draft after confirmation. Publishing

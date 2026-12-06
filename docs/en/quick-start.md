@@ -129,6 +129,14 @@ These actions only read data. To publish an opened Draft later, use the normal
 
 ## Open and save an existing Draft
 
+In Dashboard, select the Workspace and Configuration, then use **Open in
+Studio** in the Draft's row. Studio rereads the selected Draft and shows its
+saved listener address and timeouts. Opening the link or reloading it only
+reads data. If the Draft is unavailable, choose another Draft or return to
+Dashboard. For a temporary loading failure, use **Retry opening Draft**.
+
+You can also open a Draft directly from Studio.
+
 1. Choose **Edit existing Draft** in Studio.
 2. Select the existing Workspace and Configuration. Only its Draft versions are
    offered; choosing a Draft opens it through a fresh read, without creating one.

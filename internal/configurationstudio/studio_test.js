@@ -60,13 +60,19 @@ function start(route, storage = new Map(), origin = "http://localhost") {
     }
   };
   confirmation.close = () => { confirmation.open = false; };
+  const location = new URL(origin);
+  const replaceHistory = [];
   const environment = vm.createContext({
     URL,
     window: {
-      location: { href: origin + "/", origin, pathname: "/", search: "", assign(url) {
+      history: { state: null, replaceState(_state, _title, url) {
+        location.href = url.href;
+        replaceHistory.push(location.href);
+      } },
+      location: Object.assign(location, { assign(url) {
         navigationAttempts.push(url);
         if (navigation.fail) throw new Error("navigation failed");
-      } },
+      } }),
       addEventListener: (event, callback) => { windowEvents[event] = callback; },
     },
     document: {
@@ -89,6 +95,7 @@ function start(route, storage = new Map(), origin = "http://localhost") {
   vm.runInContext(script, environment, { filename: "studio.js" });
   return {
     nodes, requests, document: environment.document, timers, confirms, decisions, windowEvents, navigation, navigationAttempts,
+    location, replaceHistory,
     follow(href, options = {}) {
       const link = new Element();
       Object.assign(link, { href, target: "", closest: () => link, hasAttribute: () => false }, options.link);
@@ -159,6 +166,199 @@ function publicationServer() {
   };
   return server;
 }
+
+const dashboardWorkspace = `${base}/4/configurations`;
+const dashboardVersions = `${dashboardWorkspace}/5/versions`;
+const dashboardCreatedAt = "2026-01-01T12:00:00.123456789Z";
+const dashboardHref = `http://localhost/?workspaceId=4&configurationId=5&versionId=7&createdAt=${encodeURIComponent(dashboardCreatedAt)}`;
+const linkedVersion = (state = "Draft", extra = {}) => version(state, {
+  id: 7, configurationId: 5, number: 2, createdAt: dashboardCreatedAt, ...extra,
+});
+const linkedParents = [{ id: 2, workspaceId: 4, name: "Other config" }, { id: 5, workspaceId: 4, name: "Linked config" }];
+function linkedRoutes(url, { method, body }) {
+  assert.equal(method, "GET");
+  assert.equal(body, undefined);
+  if (url === base) return routes(url, { method });
+  if (url === dashboardWorkspace) return reply(linkedParents);
+  assert.equal(url, dashboardVersions);
+  return reply([
+    linkedVersion("Draft", { id: 6, number: 1 }),
+    linkedVersion("Draft", { listener: { host: "localhost", port: 19057,
+      timeouts: { handshakeSeconds: 37, readSeconds: 41, writeSeconds: 53, idleSeconds: 97 } } }),
+    linkedVersion("Archived", { id: 8, number: 3 }),
+  ]);
+}
+const checkLinkedReads = (app, expected = [base, dashboardWorkspace, dashboardVersions]) =>
+  assert.deepEqual(app.requests.map(({ url, options }) => [url, options.method]), expected.map((url) => [url, "GET"]));
+
+test("direct Dashboard link and fresh reload reopen exactly the requested Draft with saved values", async () => {
+  const storage = new Map();
+  let href = dashboardHref;
+  for (const language of ["en", "ru"]) {
+    const app = start(linkedRoutes, storage, href);
+    await settle();
+    assert.equal(app.nodes["creation-mode"].value, "existing-draft");
+    assert.equal(app.nodes["existing-workspace"].value, "4");
+    assert.equal(app.nodes["existing-configuration"].value, "5");
+    assert.equal(app.nodes["existing-draft"].value, "7");
+    assert.equal(app.nodes["listener-host"].value, "localhost");
+    assert.equal(app.nodes["listener-port"].value, "19057");
+    assert.equal(app.nodes["submit-button"].disabled, true);
+    await app.select("draft-section", "timeouts");
+    assert.deepEqual(timeoutIDs.map((id) => app.nodes[id].value), ["37", "41", "53", "97"]);
+    assert.equal(app.document.documentElement.lang, language);
+    if (language === "en") {
+      app.nodes["control-language"].fire("click");
+      assert.equal(app.document.documentElement.lang, "ru");
+      assert.equal(app.nodes["existing-draft"].value, "7");
+      assert.match(app.nodes["draft-status"].textContent, /Раздел изменён/);
+    }
+    assert.deepEqual(app.replaceHistory, []);
+    checkLinkedReads(app);
+    href = app.location.href;
+  }
+});
+
+for (const [label, target] of [
+  ["missing", []],
+  ["archived", [linkedVersion("Archived")]],
+  ["published", [linkedVersion("Published")]],
+  ["reused ID", [linkedVersion("Draft", { createdAt: "2026-01-01T12:00:00.123456788Z" })]],
+]) {
+  test(`Dashboard link does not auto-open another Draft when the target is ${label}`, async () => {
+    const other = linkedVersion("Draft", { id: 6, number: 1 });
+    const app = start((url, options) => url === dashboardVersions ? reply([other, ...target]) : linkedRoutes(url, options),
+      new Map(), dashboardHref);
+    await settle();
+    assert.match(app.nodes["draft-status"].textContent, /linked Draft is no longer available/);
+    assert.equal(app.nodes["existing-draft"].value, "");
+    assert.equal(app.nodes["submit-button"].disabled, true);
+    assert.equal(app.nodes["publish-draft"].disabled, true);
+    assert.equal(app.nodes["reload-draft"].disabled, true);
+    checkLinkedReads(app);
+    await app.select("existing-draft", "6");
+    assert.equal(app.nodes["existing-draft"].value, "6");
+    assert.equal(app.location.search, "");
+    checkLinkedReads(app, [base, dashboardWorkspace, dashboardVersions, dashboardVersions]);
+  });
+}
+
+test("invalid or duplicate Dashboard link parameters never request context", async () => {
+  const brokenLinks = [
+    "http://localhost/?workspaceId=4",
+    dashboardHref + "&versionId=7",
+    dashboardHref.replace("workspaceId=4", "workspaceId=9007199254740993"),
+    dashboardHref.replace("versionId=7", "versionId=07"),
+    dashboardHref.replace(encodeURIComponent(dashboardCreatedAt), "2026-02-31T00%3A00%3A00Z"),
+  ];
+  for (const href of brokenLinks) {
+    const app = start(linkedRoutes, new Map(), href);
+    await settle();
+    assert.match(app.nodes["draft-status"].textContent, /Invalid Draft link/);
+    assert.equal(app.nodes["existing-draft"].value, "");
+    assert.equal(app.nodes["submit-button"].disabled, true);
+    checkLinkedReads(app, []);
+  }
+});
+
+for (const [label, at, failure, expected, retry] of [
+  ["missing Workspace", base, () => reply([{ id: 1, name: "Other" }]), /linked Workspace is unavailable/, false],
+  ["missing Configuration", dashboardWorkspace, () => reply([]), /linked Configuration is unavailable/, false],
+  ["wrong Workspace scope", dashboardWorkspace, () => reply([{ id: 5, workspaceId: 1, name: "Foreign" }]), /Could not verify/, true],
+  ["Workspace deleted during open", dashboardWorkspace, () => apiError(404, "workspace_not_found"), /linked Workspace is unavailable/, false],
+  ["Configuration deleted during open", dashboardVersions, () => apiError(404, "configuration_not_found"), /linked Configuration is unavailable/, false],
+  ["unauthorized", base, () => reply({}, 401), /denied .*401/, true],
+  ["forbidden", dashboardVersions, () => reply({}, 403), /denied .*403/, true],
+  ["service failure", dashboardVersions, () => reply({}, 503), /Could not load/, true],
+  ["offline", dashboardVersions, () => { throw new Error("offline"); }, /Could not load/, true],
+  ["bad response", dashboardVersions, () => reply({}), /Could not verify/, true],
+  ["wrong Configuration scope", dashboardVersions, () => reply([linkedVersion("Draft", { configurationId: 2 })]), /Could not verify/, true],
+]) {
+  test(`Dashboard link handles ${label} without writes or automatic fallback`, async () => {
+    let failing = true;
+    const app = start((url, options) => failing && url === at ? failure() : linkedRoutes(url, options), new Map(), dashboardHref);
+    await settle();
+    assert.match(app.nodes["draft-status"].textContent, expected);
+    assert.equal(app.nodes["existing-draft"].value, "");
+    assert.equal(app.nodes["submit-button"].disabled, true);
+    assert.equal(app.nodes["publish-draft"].disabled, true);
+    assert.equal(app.nodes["reload-draft"].disabled, !retry);
+    const requested = [base, dashboardWorkspace, dashboardVersions];
+    const first = requested.slice(0, requested.indexOf(at) + 1);
+    checkLinkedReads(app, first);
+    app.nodes["control-language"].fire("click");
+    assert.match(app.nodes["draft-status"].textContent, /[А-Яа-я]/);
+    checkLinkedReads(app, first);
+    if (retry) {
+      failing = false;
+      assert.equal(app.nodes["reload-draft"].textContent, "Повторить открытие черновика");
+      await app.nodes["reload-draft"].fire("click");
+      assert.equal(app.nodes["existing-draft"].value, "7");
+      checkLinkedReads(app, [...first, ...requested]);
+    }
+  });
+}
+
+test("a Dashboard read that finishes after timeout cannot enter the editor", async () => {
+  const late = deferred();
+  const app = start((url, options) => url === dashboardVersions ? late.promise : linkedRoutes(url, options),
+    new Map(), dashboardHref);
+  await settle();
+  const signal = app.requests.at(-1).options.signal;
+  for (const timeout of app.timers.values()) timeout();
+  late.resolve(reply([linkedVersion()]));
+  await settle();
+  assert.equal(signal.aborted, true);
+  assert.equal(app.nodes["existing-draft"].value, "");
+  assert.equal(app.nodes["reload-draft"].disabled, false);
+  assert.match(app.nodes["draft-status"].textContent, /Could not load/);
+  checkLinkedReads(app);
+});
+
+test("a late Dashboard response cannot replace a manually selected mode and target", async () => {
+  const late = deferred();
+  const app = start((url, options) => url === dashboardVersions ? late.promise : linkedRoutes(url, options),
+    new Map(), dashboardHref);
+  await settle();
+  const signal = app.requests.at(-1).options.signal;
+  await app.select("creation-mode", "existing-configuration");
+  await app.select("existing-workspace", "4");
+  await app.select("existing-configuration", "2");
+  late.resolve(reply([linkedVersion()]));
+  await settle();
+  assert.equal(signal.aborted, true);
+  assert.equal(app.location.search, "");
+  assert.equal(app.nodes["creation-mode"].value, "existing-configuration");
+  assert.equal(app.nodes["existing-configuration"].value, "2");
+  assert.equal(app.nodes["existing-draft"].value, "");
+  checkLinkedReads(app, [base, dashboardWorkspace, dashboardVersions, base, dashboardWorkspace]);
+});
+
+test("Dashboard URL context clears only after confirmed change of Draft, Workspace, Configuration or mode", async () => {
+  for (const [picker, value, pathAfter] of [
+    ["existing-draft", "6", dashboardVersions],
+    ["existing-workspace", "1", `${base}/1/configurations`],
+    ["existing-configuration", "2", `${dashboardWorkspace}/2/versions`],
+    ["creation-mode", "new-workspace", null],
+  ]) {
+    const app = start((url, options) => url === pathAfter && url !== dashboardVersions ? reply([]) : linkedRoutes(url, options),
+      new Map(), dashboardHref + "&other=keep#section");
+    await settle();
+    app.nodes["listener-port"].value = "19058";
+    app.decisions.push(false, true);
+    await app.select(picker, value);
+    assert.equal(app.location.searchParams.get("versionId"), "7");
+    assert.deepEqual(app.replaceHistory, []);
+    assert.equal(app.nodes["listener-port"].value, "19058");
+    checkLinkedReads(app);
+    await app.select(picker, value);
+    assert.equal(app.nodes[picker].value, value);
+    assert.equal(app.location.search, "?other=keep");
+    assert.equal(app.location.hash, "#section");
+    assert.equal(app.replaceHistory.length, 1);
+    checkLinkedReads(app, [base, dashboardWorkspace, dashboardVersions, ...(pathAfter ? [pathAfter] : [])]);
+  }
+});
 
 test("Publish Draft confirms scope, publishes a TLS-enabled Draft once and refreshes versions", async () => {
   const server = publicationServer(), app = start(server.route);

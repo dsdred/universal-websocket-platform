@@ -21,7 +21,7 @@ class Element {
   set value(value) {
     this._value = this.tag !== "select" || this.children.some((c) => c.value === String(value)) ? String(value) : "";
   }
-  append(child) { this.children.push(child); }
+  append(...children) { this.children.push(...children); }
   replaceChildren(...children) { this.children = children; this._text = ""; this._value = ""; }
   getAttribute(key) { return this.attributes[key] ?? null; }
   setAttribute(key, value) { this.attributes[key] = value; }
@@ -89,7 +89,7 @@ function start(routes = {}, storage = new Map()) {
   const environment = vm.createContext({
     window, document,
     localStorage: { getItem: (key) => storage.get(key), setItem: (key, value) => storage.set(key, value) },
-    AbortController,
+    AbortController, URLSearchParams,
     setTimeout(callback) { const key = ++timerID; timers.set(key, callback); return key; },
     clearTimeout(key) { timers.delete(key); },
     fetch: async (url, options) => {
@@ -169,6 +169,33 @@ test("nested selection and Refresh preserve IDs, show actual versions, never dis
   assert.equal(app.nodes.configuration.disabled, true);
   assert.equal(app.nodes.configuration.value, "");
   assert.doesNotMatch(app.nodes.versions.textContent, /Published/);
+});
+
+test("only identifiable Draft rows link to their exact Studio context, in either language", async () => {
+  const versions = `${base}/1/configurations/3/versions`;
+  const createdAt = "2026-01-02T03:04:05.123456789+05:00";
+  const item = (id, state, time) => ({ ...versionWithTimeouts(id, id, state, {}), createdAt: time });
+  const app = populated({ [versions]: [
+    item(1, "Archived", createdAt), item(2, "Published", createdAt), item(3, "Draft", undefined),
+    item(4, "Draft", "2026-02-31T00:00:00Z"), item(5, "Draft", createdAt),
+  ] });
+  await settle();
+  await app.select("workspace", "1"); await app.select("configuration", "3");
+  const actions = app.nodes.versions.children.flatMap((row) => row.children[0].children.filter((child) => child.tag === "a"));
+  assert.equal(actions.length, 1);
+  const [action] = actions;
+  assert.equal(action.textContent, "Open in Studio");
+  const url = new URL(action.href, "http://localhost");
+  assert.equal(url.pathname, "/");
+  assert.deepEqual(Object.fromEntries(url.searchParams), {
+    workspaceId: "1", configurationId: "3", versionId: "5", createdAt,
+  });
+  const count = app.requests.length;
+  await app.nodes["control-language"].fire("click");
+  assert.equal(action.textContent, "Открыть в Studio");
+  assert.equal(new URL(action.href, "http://localhost").href, url.href);
+  assert.equal(app.requests.length, count);
+  assert.ok(app.requests.every(({ options }) => options.method === "GET"));
 });
 
 test("empty nested lists and missing listener/timestamp are honest unavailable states", async () => {

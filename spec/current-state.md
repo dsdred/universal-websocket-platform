@@ -1,6 +1,14 @@
 # Текущее состояние
 
-[TASK-154](../docs/tasks/TASK-154-RETRY-CONFIGURATIONS.md) — локальная реализация. Studio повторяет загрузку Configurations в выбранном Workspace по отдельной кнопке и сообщает об отсутствующем Workspace.
+[TASK-157](../docs/tasks/TASK-157-OPEN-DASHBOARD-DRAFT.md) — локальная реализация.
+Из строки Draft в Dashboard можно открыть точную версию в Studio. Studio свежими
+GET проверяет родителей, ID и время создания версии, состояние Draft и загружает
+сохранённые адрес, порт и таймауты Listener. Ссылка поддерживает прямой вход и reload.
+
+В TASK-156 исправлена подстановка wildcard-адреса в Preview URL Studio, merge PR #169.
+В TASK-155 добавлено отображение сохранённых таймаутов в Dashboard, merge PR #168.
+
+[TASK-154](../docs/tasks/TASK-154-RETRY-CONFIGURATIONS.md) опубликована через PR #167. Studio повторяет загрузку Configurations в выбранном Workspace по отдельной кнопке и сообщает об отсутствующем Workspace.
 
 [TASK-153](../docs/tasks/TASK-153-STUDIO-NAME-VALIDATION.md) опубликована через PR #166. В обоих режимах создания Studio проверяет видимые имена Workspace и Configuration до первой записи. Имена содержат 1–100 кодовых точек после обработки пробелов по правилам Go. При ошибке Studio показывает сообщение EN/RU у поля и сохраняет ввод.
 
