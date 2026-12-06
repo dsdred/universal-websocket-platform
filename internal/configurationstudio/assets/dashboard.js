@@ -4,6 +4,12 @@
   const $ = (id) => document.getElementById(id);
   const workspace = $("workspace"), configuration = $("configuration");
   const base = "/api/v1/workspaces";
+  const timeoutFields = [
+    ["handshakeSeconds", 1, 300, "Handshake: {0}"],
+    ["readSeconds", 0, 86400, "Read: {0}"],
+    ["writeSeconds", 1, 300, "Write: {0}"],
+    ["idleSeconds", 0, 86400, "Idle: {0}"],
+  ];
   let generation = 0, controller, healthController;
   class ViewError extends Error {
     constructor(copy) { super(); this.copy = copy; }
@@ -42,7 +48,7 @@
   function versionsMessage(message) {
     $("versions").replaceChildren();
     const row = document.createElement("tr"), cell = document.createElement("td");
-    cell.colSpan = 4; show(cell, message); row.append(cell); $("versions").append(row);
+    cell.colSpan = 5; show(cell, message); row.append(cell); $("versions").append(row);
     show($("version-count"), "Not loaded");
   }
   function clearVersions() { versionsMessage("Select a configuration to view its versions."); }
@@ -92,6 +98,20 @@
     fill(configuration, items, previous, "Select configuration", "No configurations");
     show($("configuration-meta"), message("{0} configurations in selected workspace", items.length));
   }
+  function timeoutValue(seconds, min, max) {
+    if (!Number.isInteger(seconds) || seconds < min || seconds > max) return message("Unavailable");
+    return seconds === 0 ? message("0 s (off)") : message("{0} s", seconds);
+  }
+  function timeoutsCell(timeouts) {
+    const cell = document.createElement("td");
+    const values = object(timeouts) ? timeouts : {};
+    for (const [field, min, max, label] of timeoutFields) {
+      const line = document.createElement("div");
+      show(line, message(label, timeoutValue(values[field], min, max)));
+      cell.append(line);
+    }
+    return cell;
+  }
   async function loadVersions(signal) {
     const parent = configuration.value;
     if (!parent) return;
@@ -114,6 +134,7 @@
       for (const text of [message("v{0} · ID {1}", v.number, v.id), v.state, v.listener && v.listener.host && v.listener.port ? message("{0} / {1}", v.listener.host, v.listener.port) : "Unavailable", message("{0}", timestamp(v.updatedAt))]) {
         const cell = document.createElement("td"); show(cell, text); row.append(cell);
       }
+      row.append(timeoutsCell(v.listener?.timeouts));
       row.children[1].className = "badge";
       $("versions").append(row);
     }

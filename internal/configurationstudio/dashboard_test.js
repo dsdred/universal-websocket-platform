@@ -118,6 +118,15 @@ function populated(extra = {}) {
   });
 }
 
+function versionWithTimeouts(id, number, state, timeouts, configurationId = 3) {
+  return { id, number, state, configurationId, listener: { host: "::1", port: 8080, timeouts } };
+}
+
+function timeoutLines(row) {
+  assert.equal(row.children.length, 5);
+  return row.children[4].children.map((line) => line.textContent);
+}
+
 test("initial load is GET-only, empty is explicit, no polling, Refresh performs new reads", async () => {
   const app = start();
   assert.match(app.nodes["data-status"].textContent, /Loading/);
@@ -168,9 +177,88 @@ test("empty nested lists and missing listener/timestamp are honest unavailable s
   assert.match(app.nodes.configuration.textContent, /No configurations/);
   await app.select("workspace", "1"); await app.select("configuration", "3");
   assert.match(app.nodes.versions.textContent, /No versions/);
+  assert.equal(app.nodes.versions.children[0].children[0].colSpan, 5);
   app.routes[`${base}/1/configurations/3/versions`] = [{ id: 4, configurationId: 3, number: 1, state: "Draft" }];
   await app.refresh();
   assert.match(app.nodes.versions.textContent, /DraftUnavailableUnavailable/);
+});
+
+test("saved timeouts use each version's values and include all valid range boundaries", async () => {
+  const versions = `${base}/1/configurations/3/versions`;
+  const app = populated({ [versions]: [
+    versionWithTimeouts(4, 1, "Archived", { handshakeSeconds: 1, readSeconds: 0, writeSeconds: 1, idleSeconds: 0 }),
+    versionWithTimeouts(5, 2, "Published", { handshakeSeconds: 300, readSeconds: 86400, writeSeconds: 300, idleSeconds: 86400 }),
+    versionWithTimeouts(6, 3, "Draft", { handshakeSeconds: 37, readSeconds: 41, writeSeconds: 53, idleSeconds: 97 }),
+  ] });
+  await settle();
+  await app.select("workspace", "1");
+  const before = app.requests.length;
+  await app.select("configuration", "3");
+  assert.deepEqual(app.requests.slice(before).map(({ url, options }) => [url, options.method]), [[versions, "GET"]]);
+  const rows = app.nodes.versions.children;
+  assert.deepEqual(rows.map((row) => row.children[1].textContent), ["Archived", "Published", "Draft"]);
+  assert.deepEqual(rows.map(timeoutLines), [
+    ["Handshake: 1 s", "Read: 0 s (off)", "Write: 1 s", "Idle: 0 s (off)"],
+    ["Handshake: 300 s", "Read: 86400 s", "Write: 300 s", "Idle: 86400 s"],
+    ["Handshake: 37 s", "Read: 41 s", "Write: 53 s", "Idle: 97 s"],
+  ]);
+});
+
+test("saved timeouts handle absent blocks and validate each field independently", async () => {
+  const versions = `${base}/1/configurations/3/versions`;
+  const app = populated({ [versions]: [
+    { id: 4, number: 1, state: "Draft", configurationId: 3, listener: null },
+    versionWithTimeouts(5, 2, "Draft", undefined),
+    versionWithTimeouts(6, 3, "Draft", null),
+    versionWithTimeouts(7, 4, "Draft", []),
+    versionWithTimeouts(8, 5, "Draft", { handshakeSeconds: 0, readSeconds: -1, writeSeconds: 0, idleSeconds: -1 }),
+    versionWithTimeouts(9, 6, "Draft", { handshakeSeconds: 301, readSeconds: 86401, writeSeconds: 301, idleSeconds: 86401 }),
+    versionWithTimeouts(10, 7, "Draft", { handshakeSeconds: 1.5, readSeconds: 0, writeSeconds: "53", idleSeconds: null }),
+    versionWithTimeouts(11, 8, "Draft", { handshakeSeconds: 37, readSeconds: false, idleSeconds: 97 }),
+  ] });
+  await settle();
+  await app.select("workspace", "1");
+  await app.select("configuration", "3");
+  const rows = app.nodes.versions.children;
+  const unavailable = ["Handshake: Unavailable", "Read: Unavailable", "Write: Unavailable", "Idle: Unavailable"];
+  assert.equal(rows.length, 8);
+  assert.deepEqual(rows.slice(0, 6).map(timeoutLines), Array(6).fill(unavailable));
+  assert.deepEqual(timeoutLines(rows[6]), ["Handshake: Unavailable", "Read: 0 s (off)", "Write: Unavailable", "Idle: Unavailable"]);
+  assert.deepEqual(timeoutLines(rows[7]), ["Handshake: 37 s", "Read: Unavailable", "Write: Unavailable", "Idle: 97 s"]);
+  assert.equal(rows[7].children[2].textContent, "::1 / 8080");
+});
+
+test("Refresh replaces saved values and a late versions response cannot overwrite a new Configuration", async () => {
+  const first = `${base}/1/configurations/3/versions`;
+  const second = `${base}/1/configurations/8/versions`;
+  const app = populated({
+    [`${base}/1/configurations`]: [{ id: 3, workspaceId: 1, name: "first" }, { id: 8, workspaceId: 1, name: "second" }],
+    [first]: [versionWithTimeouts(4, 1, "Draft", { handshakeSeconds: 37 })],
+    [second]: [versionWithTimeouts(9, 1, "Draft", { handshakeSeconds: 47 }, 8)],
+  });
+  await settle();
+  await app.select("workspace", "1");
+  await app.select("configuration", "3");
+  assert.equal(timeoutLines(app.nodes.versions.children[0])[0], "Handshake: 37 s");
+
+  app.routes[first] = [versionWithTimeouts(4, 1, "Draft", { handshakeSeconds: 53 })];
+  await app.refresh();
+  assert.equal(app.nodes.configuration.value, "3");
+  assert.equal(timeoutLines(app.nodes.versions.children[0])[0], "Handshake: 53 s");
+
+  const late = deferred();
+  app.routes[first] = () => late.promise;
+  const pending = app.refresh();
+  await settle();
+  assert.match(app.nodes.versions.textContent, /Loading versions/);
+  assert.equal(app.nodes.versions.children[0].children[0].colSpan, 5);
+  assert.doesNotMatch(app.nodes.versions.textContent, /53 s/);
+  await app.select("configuration", "8");
+  late.resolve([versionWithTimeouts(4, 1, "Draft", { handshakeSeconds: 89 })]);
+  await pending;
+  assert.equal(app.nodes.configuration.value, "8");
+  assert.equal(timeoutLines(app.nodes.versions.children[0])[0], "Handshake: 47 s");
+  assert.doesNotMatch(app.nodes.versions.textContent, /89 s/);
 });
 
 test("health failures never imply runtime availability and do not hide successful workspace reads", async () => {
@@ -361,7 +449,8 @@ test("locale updates loaded Dashboard rows, selections and feedback without netw
     [base]: [{ id: 1, name: "Published" }],
     [`${base}/1/configurations`]: [{ id: 3, workspaceId: 1, name: "Draft" }],
     [`${base}/1/configurations/3/versions`]: [{ id: 4, configurationId: 3, number: 2, state: "Published",
-      listener: { host: "::1", port: 8080 }, updatedAt: "2026-11-15T08:00:00Z" }],
+      listener: { host: "::1", port: 8080, timeouts: { handshakeSeconds: 37, readSeconds: 0, writeSeconds: null, idleSeconds: 97 } },
+      updatedAt: "2026-11-15T08:00:00Z" }],
   }, storage);
   await settle();
   await app.select("workspace", "1");
@@ -377,11 +466,15 @@ test("locale updates loaded Dashboard rows, selections and feedback without netw
   assert.match(nodes["health-status"].textContent, /Доступно/);
   assert.match(nodes["version-count"].textContent, /Версий в выбранной конфигурации: 1/);
   assert.equal(row.children[1].textContent, "Опубликовано");
+  const russianTimeouts = ["Рукопожатие: 37 с", "Чтение: 0 с (отключён)", "Запись: Недоступно", "Бездействие: 97 с"];
+  assert.deepEqual(timeoutLines(row), russianTimeouts);
   await app.nodes["control-language"].fire("click");
   assert.equal(row.children[1].textContent, "Published");
+  assert.deepEqual(timeoutLines(row), ["Handshake: 37 s", "Read: 0 s (off)", "Write: Unavailable", "Idle: 97 s"]);
   assert.notEqual(row.children[3].textContent, russianDate);
   await app.nodes["control-language"].fire("click");
   assert.equal(row.children[3].textContent, russianDate);
+  assert.deepEqual(timeoutLines(row), russianTimeouts);
   assert.equal(nodes.versions.children[0], row);
   assert.equal(nodes.workspace.options[1], option);
   assert.equal(option.textContent, "Published · ID 1");
