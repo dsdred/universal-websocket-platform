@@ -100,6 +100,10 @@ In Studio, choose an **Action**:
   and opens it in **Edit existing Draft** if it is still a Draft. If Studio
   cannot open it, the creation result stays visible and you can retry the read.
 
+If the Configuration list fails to load, use **Retry Configurations** to try
+again in the selected Workspace. If the Workspace is no longer available,
+select another one or use **Reload lists**.
+
 Changing Workspace clears the Configuration choice; changing Action or
 Configuration clears the previous result. **Reload lists** refreshes available
 resources. Empty lists are normal; a removed or inaccessible resource requires

@@ -90,7 +90,8 @@
             <select id="existing-configuration" disabled><option value="" data-i18n>Select a Configuration</option></select>
           </div>
           <button id="reload-lists" type="button" data-i18n>Reload lists</button>
-          <p id="list-status" class="status" role="status" aria-live="polite"></p>
+          <button id="retry-configurations" type="button" aria-describedby="list-status" data-i18n hidden>Retry Configurations</button>
+          <p id="list-status" class="status" role="status" aria-live="polite" tabindex="-1"></p>
         </div>
         <div id="draft-fields" hidden>
           <label for="existing-draft" data-i18n>Draft</label>

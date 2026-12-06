@@ -21,6 +21,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- Studio can retry a failed Configuration list read in the selected Workspace
+  and reports when that Workspace is no longer available.
+
 - Studio validates Workspace and Configuration names before creating resources,
   shows localized field errors, and focuses the first invalid field.
 
