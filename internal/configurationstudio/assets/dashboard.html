@@ -81,7 +81,20 @@
         <section class="card versions" aria-labelledby="versions-heading">
           <div class="card-heading"><h2 id="versions-heading" data-i18n>Versions</h2><span id="version-count" class="muted" data-i18n>Select a configuration</span></div>
           <p class="muted" data-i18n>Listener values are configuration settings, not live endpoint checks. Resource timestamps are supplied by the API.</p>
-          <div class="table-scroll" role="region" data-i18n-label aria-label="Configuration versions" tabindex="0"><table><thead><tr><th scope="col" data-i18n>Version / ID</th><th scope="col" data-i18n>State</th><th scope="col" data-i18n>Listener host / port</th><th scope="col" data-i18n>Resource updated</th></tr></thead><tbody id="versions"><tr><td colspan="4" data-i18n>Select a configuration to view its versions.</td></tr></tbody></table></div>
+          <div class="table-scroll" role="region" data-i18n-label aria-label="Configuration versions" tabindex="0">
+            <table>
+              <thead>
+                <tr>
+                  <th scope="col" data-i18n>Version / ID</th>
+                  <th scope="col" data-i18n>State</th>
+                  <th scope="col" data-i18n>Listener host / port</th>
+                  <th scope="col" data-i18n>Resource updated</th>
+                  <th scope="col" data-i18n>Saved timeouts</th>
+                </tr>
+              </thead>
+              <tbody id="versions"><tr><td colspan="5" data-i18n>Select a configuration to view its versions.</td></tr></tbody>
+            </table>
+          </div>
         </section>
       </div>
       <footer class="muted" data-i18n>No automatic refresh. Use Refresh to reload lists and health. Selections load their nested data once.</footer>
