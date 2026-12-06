@@ -161,12 +161,12 @@ button:disabled {
 
 [hidden] { display: none !important; }
 .listener-fields input[aria-invalid="true"] { border-color: var(--error); }
-.listener-field-error {
+.listener-field-error, .name-field-error {
   margin: 0.35rem 0 0;
   color: var(--error);
   overflow-wrap: anywhere;
 }
-.listener-field-error:empty { margin: 0; }
+.listener-field-error:empty, .name-field-error:empty { margin: 0; }
 
 .studio-confirmation {
   width: min(28rem, calc(100% - 2rem));

@@ -68,7 +68,9 @@ Draft edits and validation feedback.
 
 1. Open Configuration Studio at `/`.
 2. Enter a Workspace name and Configuration name, for example `Local example`
-   and `Echo listener`.
+   and `Echo listener`. In both Create and publish modes, each visible name
+   must contain 1–100 Unicode code points after trimming surrounding whitespace.
+   Studio shows errors next to the fields before sending any writes.
 3. Keep Listener host `127.0.0.1` and port `8080`, or enter your intended
    configuration values. These are saved settings; they do not bind a listener.
 4. Select **Create and publish**. Studio creates a Workspace, Configuration and

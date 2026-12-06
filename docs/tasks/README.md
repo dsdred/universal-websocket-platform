@@ -1,5 +1,7 @@
 # Task Records
 
+[TASK-153 — Предварительная валидация имён в Studio](TASK-153-STUDIO-NAME-VALIDATION.md) — локальная реализация, `In Progress`.
+
 [TASK-152 — Восстановление Draft после сбоя создания или публикации](TASK-152-STUDIO-DRAFT-RECOVERY.md)
 Срез A опубликован через [PR #164](https://github.com/dsdred/universal-websocket-platform/pull/164), merge `26330795338deb2dd59fc1e821c282f4c299545e`.
 [Owner Acceptance — Accepted](TASK-152-STUDIO-DRAFT-RECOVERY.md#owner-acceptance-closure).

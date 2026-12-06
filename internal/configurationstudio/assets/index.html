@@ -106,14 +106,14 @@
           <p data-i18n>Save updates only the selected section of this Draft. TLS, authentication and routing remain unchanged. Saving does not publish. Concurrent edits by other clients can overwrite each other.</p>
         </div>
         <div id="workspace-fields">
-        <label for="workspace-name" data-i18n>Workspace name</label>
-        <input id="workspace-name" name="workspaceName" type="text" maxlength="120" required>
-
+          <label for="workspace-name" data-i18n>Workspace name</label>
+          <input id="workspace-name" name="workspaceName" type="text" aria-describedby="workspace-name-error" required>
+          <p id="workspace-name-error" class="name-field-error" aria-live="polite"></p>
         </div>
         <div id="configuration-fields">
-        <label for="configuration-name" data-i18n>Configuration name</label>
-        <input id="configuration-name" name="configurationName" type="text" maxlength="120" required>
-
+          <label for="configuration-name" data-i18n>Configuration name</label>
+          <input id="configuration-name" name="configurationName" type="text" aria-describedby="configuration-name-error" required>
+          <p id="configuration-name-error" class="name-field-error" aria-live="polite"></p>
         </div>
         <div id="listener-fields" class="listener-fields">
           <div>

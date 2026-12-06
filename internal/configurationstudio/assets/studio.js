@@ -25,8 +25,12 @@ const checkVersionButton = $("check-saved-version");
 const resultState = $("result-state");
 const resultVersion = $("result-version");
 const resultURL = $("result-url");
+const nameFields = [
+  ["workspaceName", "workspace-name", "Enter a Workspace name.", "Workspace name must not exceed 100 characters."],
+  ["configurationName", "configuration-name", "Enter a Configuration name.", "Configuration name must not exceed 100 characters."],
+].map(([key, id, required, tooLong]) => ({ key, input: $(id), output: $(`${id}-error`), required, tooLong }));
 const controls = [mode, workspaceChoice, configurationChoice, $("reload-lists"),
-  $("workspace-name"), $("configuration-name"), $("listener-host"), $("listener-port"), sectionChoice,
+  ...nameFields.map(({ input }) => input), $("listener-host"), $("listener-port"), sectionChoice,
   ...timeoutFields.map(({ input }) => input), submitButton];
 let busy = false, locked = false, loading = false, listGeneration = 0, listController;
 let workspaces = new Map(), configurations = new Map(), drafts = new Map();
@@ -67,9 +71,13 @@ function validIPv6(host) {
   return sides.length === 1 ? groups.length === 8 : groups.length < 8;
 }
 
-function listenerHost(value) {
+function trimGoSpace(value) {
   // Go strings.TrimSpace follows Unicode White_Space, including NEL but excluding BOM.
-  const host = value.replace(/^\p{White_Space}+|\p{White_Space}+$/gu, "");
+  return value.replace(/^\p{White_Space}+|\p{White_Space}+$/gu, "");
+}
+
+function listenerHost(value) {
+  const host = trimGoSpace(value);
   if (!host) return { error: "Enter a Listener host." };
   if ([...host].length > 255) return { error: "Listener host must not exceed 255 characters." };
 
@@ -96,6 +104,31 @@ function setFieldError(input, output, copy = "") {
   show(output, copy);
   if (copy) input.setAttribute("aria-invalid", "true");
   else input.removeAttribute("aria-invalid");
+}
+
+function validateName({ input, output, required, tooLong }) {
+  const name = trimGoSpace(input.value);
+  const error = !name ? required : [...name].length > 100 ? tooLong : "";
+  setFieldError(input, output, error);
+  return error ? undefined : name;
+}
+
+function validateNames() {
+  const names = {};
+  let firstInvalid;
+  const visibleFields = mode.value === "new-workspace" ? nameFields : nameFields.slice(1);
+  for (const field of visibleFields) {
+    const name = validateName(field);
+    if (name === undefined) firstInvalid ??= field.input;
+    else names[field.key] = name;
+  }
+  return { names, firstInvalid };
+}
+
+for (const field of nameFields) {
+  field.input.addEventListener("input", () => {
+    if (currentMessage(field.output)) validateName(field);
+  });
 }
 
 function setListenerError(field, copy) {
@@ -131,12 +164,12 @@ function validateListenerInput(field, validate) {
   return result;
 }
 
-function validateListenerFields() {
+function validateListenerFields(focusInvalid = true) {
   const host = validateListenerInput("host", listenerHost);
   const port = validateListenerInput("port", listenerPort);
   if (host.error || port.error) {
     setStatus(listenerErrorSummary, "error");
-    (host.error ? hostInput : portInput).focus();
+    if (focusInvalid) (host.error ? hostInput : portInput).focus();
     return null;
   }
   clearListenerSummary();
@@ -438,7 +471,7 @@ function resourceList(payload, workspaceID) {
   if (!Array.isArray(payload)) throw new LocalError("Invalid resource list.");
   const items = new Map();
   for (const item of payload) {
-    if (!item || typeof item !== "object" || typeof item.name !== "string" || !item.name.trim()) throw new LocalError("Invalid resource list.");
+    if (!item || typeof item !== "object" || typeof item.name !== "string" || !trimGoSpace(item.name)) throw new LocalError("Invalid resource list.");
     const id = requiredID(item.id);
     if (items.has(id) || (workspaceID !== undefined && requiredID(item.workspaceId) !== workspaceID)) throw new LocalError("Invalid resource scope.");
     items.set(id, item);
@@ -495,6 +528,7 @@ function showModeFields() {
   show(submitButton, editing() ? "Save listener" : existing ? "Create Draft" : "Create and publish");
 }
 function updateMode() {
+  for (const { input, output } of nameFields) setFieldError(input, output);
   invalidateLists();
   workspaces = new Map();
   placeholder(workspaceChoice, "Select a Workspace");
@@ -525,7 +559,7 @@ $("reload-lists").addEventListener("click", (event) => requestAction(event.curre
   rememberChoices();
   return loadLists();
 }));
-function inputValues(listener) {
+function inputValues(names, listener) {
   if (!["new-workspace", "new-configuration", "existing-configuration"].includes(mode.value)) throw new LocalError("Select an action.");
   const values = { mode: mode.value };
   if (mode.value !== "new-workspace") values.workspaceID = selectedID(workspaceChoice, workspaces);
@@ -533,12 +567,7 @@ function inputValues(listener) {
     values.configurationID = selectedID(configurationChoice, configurations);
     return values;
   }
-  values.workspaceName = $("workspace-name").value.trim();
-  values.configurationName = $("configuration-name").value.trim();
-  if ((mode.value === "new-workspace" && !values.workspaceName) || !values.configurationName) throw new LocalError("Complete every visible field.");
-  values.listenerHost = listener.host;
-  values.listenerPort = listener.port;
-  return values;
+  return { ...values, ...names, listenerHost: listener.host, listenerPort: listener.port };
 }
 function versionResponse(version, configurationID, state, versionID) {
   if (Array.isArray(version) || requiredID(version.configurationId) !== configurationID || version.state !== state ||
@@ -1122,10 +1151,16 @@ form.addEventListener("submit", async (event) => {
   if (pendingConfirmation || busy || locked || loading || publicationRecovery) return;
   if (editing()) return saveDraft();
   clearResult();
-  const listener = mode.value === "existing-configuration" ? null : validateListenerFields();
-  if (mode.value !== "existing-configuration" && !listener) return;
+  let names, listener;
+  if (mode.value === "new-workspace" || mode.value === "new-configuration") {
+    const validation = validateNames();
+    listener = validateListenerFields(!validation.firstInvalid);
+    if (validation.firstInvalid) { validation.firstInvalid.focus(); return; }
+    if (!listener) return;
+    names = validation.names;
+  }
   let values;
-  try { values = inputValues(listener); }
+  try { values = inputValues(names, listener); }
   catch (error) { setStatus(error.copy, "error"); return; }
   invalidateLists(); busy = true; syncControls();
   let success = false;
