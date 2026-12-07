@@ -82,6 +82,12 @@ Draft edits and validation feedback.
    **Refresh** button to reload the lists and check Control Service health.
    Dashboard refreshes only on demand.
 
+In **Versions**, the highest version number appears first. Use **Filter by
+state** to show **All**, **Draft**, **Published**, or **Archived**. The filter
+uses the loaded history and shows how many versions match. Changing the
+Workspace or Configuration resets the filter to **All**. **Refresh** keeps
+the filter when the same Configuration remains selected.
+
 Dashboard is read-only. Studio uses the existing mutation API; the shared shell
 does not make the entire service read-only. The example names are illustrative
 local data, not seeded product records or fabricated metrics.

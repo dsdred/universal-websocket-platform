@@ -19,6 +19,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
+- Dashboard shows the highest configuration version numbers first and lets
+  users filter the loaded history by Draft, Published, or Archived in EN/RU.
 - Dashboard uses a localized refresh icon button and clearer section headings
   in its navigation.
 

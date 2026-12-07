@@ -8,7 +8,9 @@
 
 ## Текущее состояние
 
-Текущая локальная задача — [TASK-157](../docs/tasks/TASK-157-OPEN-DASHBOARD-DRAFT.md), открытие точного Draft в Studio из Dashboard.
+Текущая локальная задача — [TASK-158](../docs/tasks/TASK-158-DASHBOARD-VERSION-HISTORY.md), порядок и фильтр истории версий в Dashboard.
+
+[TASK-157](../docs/tasks/TASK-157-OPEN-DASHBOARD-DRAFT.md) опубликована через PR #170, merge `73e55b452e4a80e663b5699604dd9f8c2f64b2cd`. Из Dashboard открывается точный Draft в Studio.
 
 TASK-156 опубликована через PR #169, TASK-155 через PR #168,
 [TASK-154](../docs/tasks/TASK-154-RETRY-CONFIGURATIONS.md) через PR #167.

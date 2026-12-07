@@ -2,7 +2,7 @@
 (() => {
   const { message, show } = ControlLanguage;
   const $ = (id) => document.getElementById(id);
-  const workspace = $("workspace"), configuration = $("configuration");
+  const workspace = $("workspace"), configuration = $("configuration"), versionFilter = $("version-filter");
   const base = "/api/v1/workspaces";
   const timeoutFields = [
     ["handshakeSeconds", 1, 300, "Handshake: {0}"],
@@ -11,6 +11,7 @@
     ["idleSeconds", 0, 86400, "Idle: {0}"],
   ];
   let generation = 0, controller, healthController;
+  let versions = null;
   function draftLink(version) {
     if (version.state !== "Draft" || typeof version.createdAt !== "string" ||
         !/^\d{4}-\d{2}-\d{2}T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d{1,9})?(?:Z|[+-]\d{2}:\d{2})$/.test(version.createdAt) ||
@@ -64,12 +65,16 @@
     $("versions").replaceChildren();
     const row = document.createElement("tr"), cell = document.createElement("td");
     cell.colSpan = 5; show(cell, message); row.append(cell); $("versions").append(row);
+  }
+  function versionsStatus(copy) {
+    versions = null;
+    versionFilter.disabled = true;
+    versionsMessage(copy);
     show($("version-count"), "Not loaded");
   }
-  function clearVersions() { versionsMessage("Select a configuration to view its versions."); }
   function clearConfigurations() {
     clearSelect(configuration, "Select a workspace");
-    show($("configuration-meta"), "Not loaded"); clearVersions();
+    show($("configuration-meta"), "Not loaded");
   }
   async function get(path, signal) {
     let response;
@@ -129,8 +134,11 @@
   }
   async function loadVersions(signal) {
     const parent = configuration.value;
-    if (!parent) return;
-    versionsMessage("Loading versions…");
+    if (!parent) {
+      versionFilter.value = "all";
+      return;
+    }
+    versionsStatus("Loading versions…");
     const data = await get(`${base}/${workspace.value}/configurations/${parent}/versions`, signal);
     requireShape(Array.isArray(data));
     const seen = new Set();
@@ -142,9 +150,18 @@
       seen.add(v.id);
     }
     if (signal.aborted) return;
+    versions = [...data].sort((a, b) => b.number - a.number);
+    versionFilter.disabled = versions.length === 0;
+    renderVersions();
+  }
+  function renderVersions() {
+    if (versions === null) return;
+    const state = versionFilter.value;
+    const visible = state === "all" ? versions : versions.filter((version) => version.state === state);
     $("versions").replaceChildren();
-    if (!data.length) versionsMessage("No versions in this configuration.");
-    for (const v of data) {
+    if (!versions.length) versionsMessage("No versions in this configuration.");
+    else if (!visible.length) versionsMessage("No versions match the selected state.");
+    for (const v of visible) {
       const row = document.createElement("tr");
       const versionCell = document.createElement("td");
       const versionLabel = document.createElement("span");
@@ -160,13 +177,18 @@
       row.children[1].className = "badge";
       $("versions").append(row);
     }
-    show($("version-count"), message("{0} versions in selected configuration", data.length));
+    const count = state === "all" || !versions.length
+      ? message("{0} versions in selected configuration", versions.length)
+      : message("Showing {0} of {1} versions", visible.length, versions.length);
+    show($("version-count"), count);
   }
   async function run(level) {
     if (controller) controller.abort();
     controller = new AbortController();
     const signal = controller.signal, current = ++generation;
     const oldWorkspace = workspace.value, oldConfiguration = configuration.value;
+    if (level !== "all") versionFilter.value = "all";
+    versionsStatus("Select a configuration to view its versions.");
     // A single request-cycle deadline, never a polling/retry timer.
     const controllerForCycle = controller;
     const deadline = setTimeout(() => controllerForCycle.abort(), 15000);
@@ -186,7 +208,8 @@
       }
       if (level !== "versions") {
         clearConfigurations(); await loadConfigurations(signal, level === "all" ? oldConfiguration : "");
-      } else clearVersions();
+      }
+      if (signal.aborted) return;
       await loadVersions(signal);
       if (!signal.aborted) show($("data-status"), workspace.options.length === 1 ? "No workspaces. Create one in Configuration Studio." : message("Data loaded in this browser: {0}. Select a workspace and configuration to browse.", new Date()));
     } catch (error) {
@@ -195,7 +218,7 @@
         $("data-status").className = "status error";
         if (configuration.disabled && workspace.value) clearSelect(configuration, "Not loaded — use Refresh");
         if (workspace.disabled) clearSelect(workspace, "Not loaded — use Refresh");
-        versionsMessage("Data unavailable. Use Refresh to try again.");
+        versionsStatus("Data unavailable. Use Refresh to try again.");
       }
     } finally {
       clearTimeout(deadline);
@@ -205,7 +228,7 @@
           show($("data-status"), "Request timed out. Use Refresh to try again.");
           if (workspace.disabled) clearSelect(workspace, "Not loaded — use Refresh");
           if (configuration.disabled) clearSelect(configuration, "Not loaded — use Refresh");
-          versionsMessage("Data unavailable. Use Refresh to try again.");
+          versionsStatus("Data unavailable. Use Refresh to try again.");
         }
         $("browser").setAttribute("aria-busy", "false"); $("refresh").disabled = false;
       }
@@ -213,6 +236,7 @@
   }
   workspace.addEventListener("change", () => run("configurations"));
   configuration.addEventListener("change", () => run("versions"));
+  versionFilter.addEventListener("change", renderVersions);
   const refresh = $("refresh");
   refresh.addEventListener("click", async () => {
     if (document.activeElement !== refresh) return run("all");
