@@ -58,19 +58,23 @@ func (s *Service) Create(ctx context.Context, workspaceID uint64, input CreateCo
 
 // Get returns a Configuration scoped to a Workspace.
 func (s *Service) Get(ctx context.Context, workspaceID, configurationID uint64) (Configuration, error) {
-	if err := s.requireWorkspace(ctx, workspaceID); err != nil {
-		return Configuration{}, err
-	}
+	configuration, _, err := s.GetWithETag(ctx, workspaceID, configurationID)
+	return configuration, err
+}
 
-	configuration, err := s.repository.Get(configurationID)
+// GetWithETag returns the scoped Configuration and its representation validator.
+func (s *Service) GetWithETag(ctx context.Context, workspaceID, configurationID uint64) (Configuration, string, error) {
+	if err := s.requireWorkspace(ctx, workspaceID); err != nil {
+		return Configuration{}, "", err
+	}
+	configuration, etag, err := s.repository.GetWithETag(configurationID)
 	if err != nil {
-		return Configuration{}, err
+		return Configuration{}, "", err
 	}
 	if configuration.WorkspaceID != workspaceID {
-		return Configuration{}, ErrConfigurationNotFound
+		return Configuration{}, "", ErrConfigurationNotFound
 	}
-
-	return configuration, nil
+	return configuration, etag, nil
 }
 
 // List returns all Configurations in an existing Workspace.
@@ -84,6 +88,11 @@ func (s *Service) List(ctx context.Context, workspaceID uint64) ([]Configuration
 
 // Update validates and updates a Configuration without changing immutable fields.
 func (s *Service) Update(ctx context.Context, workspaceID, configurationID uint64, input UpdateConfiguration) (Configuration, error) {
+	return s.UpdateWithIfMatch(ctx, workspaceID, configurationID, input, nil)
+}
+
+// UpdateWithIfMatch validates and applies a scoped metadata update.
+func (s *Service) UpdateWithIfMatch(ctx context.Context, workspaceID, configurationID uint64, input UpdateConfiguration, ifMatch []string) (Configuration, error) {
 	if err := s.requireWorkspace(ctx, workspaceID); err != nil {
 		return Configuration{}, err
 	}
@@ -93,18 +102,8 @@ func (s *Service) Update(ctx context.Context, workspaceID, configurationID uint6
 		return Configuration{}, err
 	}
 
-	existing, err := s.repository.Get(configurationID)
-	if err != nil {
-		return Configuration{}, err
-	}
-	if existing.WorkspaceID != workspaceID {
-		return Configuration{}, ErrConfigurationNotFound
-	}
-
-	existing.Name = name
-	existing.Description = input.Description
-	existing.UpdatedAt = s.now().UTC()
-	return s.repository.Update(existing)
+	input.Name = name
+	return s.repository.UpdateMetadata(workspaceID, configurationID, input, ifMatch, s.now)
 }
 
 // Delete removes a Configuration scoped to a Workspace.
@@ -113,7 +112,7 @@ func (s *Service) Delete(ctx context.Context, workspaceID, configurationID uint6
 		return err
 	}
 
-	existing, err := s.repository.Get(configurationID)
+	existing, _, err := s.repository.GetWithETag(configurationID)
 	if err != nil {
 		return err
 	}

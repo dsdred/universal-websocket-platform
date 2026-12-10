@@ -1,6 +1,12 @@
 # Текущее состояние
 
-[TASK-158](../docs/tasks/TASK-158-DASHBOARD-VERSION-HISTORY.md) — локальная реализация.
+Локальная [TASK-159](../docs/tasks/TASK-159-EDIT-CONFIGURATION-METADATA.md) позволяет
+изменить имя и описание выбранной Configuration в Dashboard. GET ресурса выдаёт
+ETag. Dashboard использует условный PUT с If-Match, чтобы не затереть параллельную
+правку. Устаревший токен возвращает HTTP 412, безусловный PUT совместим с прежним
+контрактом. Обновление сохраняет историю, текущий фильтр и ссылки на Draft.
+
+[TASK-158](../docs/tasks/TASK-158-DASHBOARD-VERSION-HISTORY.md) опубликована через PR #171.
 В Dashboard история выбранной Configuration отсортирована по номеру версии
 по убыванию. Фильтр All / Draft / Published / Archived работает по загруженным
 данным. Смена Workspace или Configuration возвращает All, а Refresh той же

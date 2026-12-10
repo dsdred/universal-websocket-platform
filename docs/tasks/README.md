@@ -1,5 +1,7 @@
 # Task Records
 
+[TASK-159 — Редактирование метаданных Configuration](TASK-159-EDIT-CONFIGURATION-METADATA.md) — In Progress.
+
 [TASK-158 — История версий в Dashboard](TASK-158-DASHBOARD-VERSION-HISTORY.md) — `In Progress`.
 
 [TASK-157 — Открытие существующего Draft из Dashboard](TASK-157-OPEN-DASHBOARD-DRAFT.md) — `In Progress`.

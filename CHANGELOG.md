@@ -8,6 +8,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- Dashboard can edit the selected Configuration name and description. Concurrent edits are reported before a stale save can overwrite them.
+
 - Dashboard links to the exact Draft in Configuration Studio. Opening the
   link reads current saved settings without making any writes.
 

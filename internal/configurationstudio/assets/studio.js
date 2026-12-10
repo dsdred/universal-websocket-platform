@@ -77,10 +77,7 @@ function validIPv6(host) {
   return sides.length === 1 ? groups.length === 8 : groups.length < 8;
 }
 
-function trimGoSpace(value) {
-  // Go strings.TrimSpace follows Unicode White_Space, including NEL but excluding BOM.
-  return value.replace(/^\p{White_Space}+|\p{White_Space}+$/gu, "");
-}
+const { trimGoSpace } = ConfigurationName;
 
 function listenerHost(value) {
   const host = trimGoSpace(value);
@@ -113,10 +110,9 @@ function setFieldError(input, output, copy = "") {
 }
 
 function validateName({ input, output, required, tooLong }) {
-  const name = trimGoSpace(input.value);
-  const error = !name ? required : [...name].length > 100 ? tooLong : "";
+  const { name, error } = ConfigurationName.validate(input.value, required, tooLong);
   setFieldError(input, output, error);
-  return error ? undefined : name;
+  return name;
 }
 
 function validateNames() {

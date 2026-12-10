@@ -31,6 +31,7 @@ func TestEmbeddedAssetRoutes(t *testing.T) {
 		{name: "language script", path: "/configuration-studio/control-language.js", contentType: "text/javascript; charset=utf-8", body: controlLanguageJS},
 		{name: "navigation script", path: "/configuration-studio/control-navigation.js", contentType: "text/javascript; charset=utf-8", body: controlNavigationJS},
 		{name: "theme script", path: "/configuration-studio/control-theme.js", contentType: "text/javascript; charset=utf-8", body: controlThemeJS},
+		{name: "configuration name script", path: "/configuration-studio/configuration-name.js", contentType: "text/javascript; charset=utf-8", body: configurationNameJS},
 		{name: "dashboard script", path: "/configuration-studio/dashboard.js", contentType: "text/javascript; charset=utf-8", body: dashboardJS},
 	}
 
@@ -124,7 +125,7 @@ func TestAssetsAreSelfContainedAndShowRequiredNotices(t *testing.T) {
 		}
 	}
 
-	allAssets := string(indexHTML) + string(studioCSS) + string(studioJS) + string(dashboardHTML) + string(controlCSS) + string(dashboardJS) + string(controlThemeJS)
+	allAssets := string(indexHTML) + string(studioCSS) + string(studioJS) + string(dashboardHTML) + string(controlCSS) + string(dashboardJS) + string(configurationNameJS) + string(controlThemeJS)
 	for _, forbidden := range []string{"https://", "http://", "//cdn", "@import", "innerHTML", "new WebSocket", "window.open"} {
 		if strings.Contains(allAssets, forbidden) {
 			t.Errorf("embedded assets contain forbidden dependency or behavior %q", forbidden)
@@ -132,7 +133,7 @@ func TestAssetsAreSelfContainedAndShowRequiredNotices(t *testing.T) {
 	}
 }
 
-func TestDashboardReadOnlyBoundaries(t *testing.T) {
+func TestDashboardMetadataBoundaries(t *testing.T) {
 	html := string(dashboardHTML)
 	for _, required := range []string{
 		`href="/"`, `href="/dashboard#workspaces"`, `href="/dashboard#configurations"`,
@@ -144,9 +145,14 @@ func TestDashboardReadOnlyBoundaries(t *testing.T) {
 			t.Errorf("Dashboard is missing required boundary/navigation %q", required)
 		}
 	}
-	for _, forbidden := range []string{`"POST"`, `"PUT"`, `"DELETE"`, `"PATCH"`, "setInterval", "WebSocket", "/runtime", "/diagnostics", "secretRef", "certificateRef", "privateKeyRef", "innerHTML"} {
+	for _, forbidden := range []string{`"POST"`, `"DELETE"`, `"PATCH"`, "setInterval", "WebSocket", "/runtime", "/diagnostics", "secretRef", "certificateRef", "privateKeyRef", "innerHTML"} {
 		if strings.Contains(string(dashboardJS), forbidden) {
 			t.Errorf("Dashboard contains forbidden behavior %q", forbidden)
+		}
+	}
+	for _, required := range []string{`method: "PUT"`, `"If-Match": session.etag`} {
+		if !strings.Contains(string(dashboardJS), required) {
+			t.Errorf("Dashboard lacks the conditional metadata write %q", required)
 		}
 	}
 	if strings.Contains(html, `src="/configuration-studio/studio.js"`) {

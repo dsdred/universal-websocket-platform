@@ -4,6 +4,7 @@ import (
 	"errors"
 	"net/http"
 	"strconv"
+	"strings"
 
 	"github.com/go-chi/chi/v5"
 
@@ -81,12 +82,13 @@ func (h *Handler) get(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	configuration, err := h.service.Get(r.Context(), workspaceID, configurationID)
+	configuration, etag, err := h.service.GetWithETag(r.Context(), workspaceID, configurationID)
 	if err != nil {
 		writeServiceError(w, err)
 		return
 	}
 
+	w.Header().Set("ETag", etag)
 	httpapi.WriteJSON(w, http.StatusOK, configuration)
 }
 
@@ -101,16 +103,64 @@ func (h *Handler) update(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	configuration, err := h.service.Update(r.Context(), workspaceID, configurationID, UpdateConfiguration{
+	ifMatch, valid := parseIfMatch(r.Header.Values("If-Match"))
+	if !valid {
+		httpapi.WriteError(w, http.StatusBadRequest, "invalid_request", "Invalid If-Match header")
+		return
+	}
+
+	configuration, err := h.service.UpdateWithIfMatch(r.Context(), workspaceID, configurationID, UpdateConfiguration{
 		Name:        request.Name,
 		Description: request.Description,
-	})
+	}, ifMatch)
 	if err != nil {
 		writeServiceError(w, err)
 		return
 	}
 
 	httpapi.WriteJSON(w, http.StatusOK, configuration)
+}
+
+// parseIfMatch returns strong tags only. A present list of weak tags cannot match.
+func parseIfMatch(values []string) ([]string, bool) {
+	if len(values) == 0 {
+		return nil, true
+	}
+	remaining := strings.Trim(strings.Join(values, ","), " \t")
+	if remaining == "*" {
+		return []string{"*"}, true
+	}
+
+	tags := []string{}
+	found := false
+	for remaining != "" {
+		if remaining[0] == ',' {
+			remaining = strings.TrimLeft(remaining[1:], " \t")
+			continue
+		}
+		tag, weak := strings.CutPrefix(remaining, "W/")
+		if !strings.HasPrefix(tag, "\"") {
+			return nil, false
+		}
+		opaque, rest, closed := strings.Cut(tag[1:], "\"")
+		if !closed {
+			return nil, false
+		}
+		for index := 0; index < len(opaque); index++ {
+			if opaque[index] <= ' ' || opaque[index] == 0x7f {
+				return nil, false
+			}
+		}
+		found = true
+		if !weak {
+			tags = append(tags, "\""+opaque+"\"")
+		}
+		remaining = strings.TrimLeft(rest, " \t")
+		if remaining != "" && remaining[0] != ',' {
+			return nil, false
+		}
+	}
+	return tags, found
 }
 
 func (h *Handler) delete(w http.ResponseWriter, r *http.Request) {
@@ -165,6 +215,8 @@ func writeServiceError(w http.ResponseWriter, err error) {
 		httpapi.WriteError(w, http.StatusBadRequest, "validation_failed", validationError.Error())
 	case errors.Is(err, ErrWorkspaceNotFound):
 		httpapi.WriteError(w, http.StatusNotFound, "workspace_not_found", "Workspace not found")
+	case errors.Is(err, ErrMetadataChanged):
+		httpapi.WriteError(w, http.StatusPreconditionFailed, "configuration_changed", "Configuration metadata changed")
 	case errors.Is(err, ErrConfigurationNotFound):
 		httpapi.WriteError(w, http.StatusNotFound, "configuration_not_found", "Configuration not found")
 	default:

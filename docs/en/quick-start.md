@@ -41,7 +41,7 @@ are available only after you start UWP locally as described above.
 
 | Route | Purpose |
 |---|---|
-| [Dashboard](http://127.0.0.1:18085/dashboard) (`/dashboard`) | Read-only GET browsing; manual Refresh |
+| [Dashboard](http://127.0.0.1:18085/dashboard) (`/dashboard`) | Browse versions, edit Configuration metadata, and refresh manually |
 | [Configuration Studio](http://127.0.0.1:18085/) (`/`) | Create/publish or Draft in an existing Configuration |
 | [Health](http://127.0.0.1:18085/health) (`/health`) | Control Service availability only |
 
@@ -88,9 +88,16 @@ uses the loaded history and shows how many versions match. Changing the
 Workspace or Configuration resets the filter to **All**. **Refresh** keeps
 the filter when the same Configuration remains selected.
 
-Dashboard is read-only. Studio uses the existing mutation API; the shared shell
-does not make the entire service read-only. The example names are illustrative
-local data, not seeded product records or fabricated metrics.
+To rename the selected Configuration or change its description, choose
+**Edit Configuration**, then **Save** or **Cancel**. Clear the description to
+remove it. Saving keeps your selection, version filter, and version history.
+If the server reports a concurrent edit, check the latest values, compare them
+with your changes, and use them as the base before saving again. Studio shows
+the new name the next time it reads the Configuration list.
+
+For direct API clients, GET of a Configuration returns an ETag. Send that token
+in If-Match on PUT to reject stale writes with HTTP 412. PUT without If-Match
+keeps its existing behavior.
 
 ## Use an existing Workspace or Configuration
 

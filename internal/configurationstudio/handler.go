@@ -35,6 +35,9 @@ var (
 	//go:embed assets/control.css
 	controlCSS []byte
 
+	//go:embed assets/configuration-name.js
+	configurationNameJS []byte
+
 	//go:embed assets/dashboard.js
 	dashboardJS []byte
 
@@ -59,6 +62,7 @@ func RegisterRoutes(router chi.Router) {
 	router.Get("/configuration-studio/control-navigation.js", serveAsset("text/javascript; charset=utf-8", controlNavigationJS))
 	router.Get("/configuration-studio/control-theme.js", serveAsset("text/javascript; charset=utf-8", controlThemeJS))
 	router.Get("/configuration-studio/control.css", serveAsset("text/css; charset=utf-8", controlCSS))
+	router.Get("/configuration-studio/configuration-name.js", serveAsset("text/javascript; charset=utf-8", configurationNameJS))
 	router.Get("/configuration-studio/dashboard.js", serveAsset("text/javascript; charset=utf-8", dashboardJS))
 	router.Get("/configuration-studio/studio.css", serveAsset("text/css; charset=utf-8", studioCSS))
 	router.Get("/configuration-studio/studio.js", serveAsset("text/javascript; charset=utf-8", studioJS))

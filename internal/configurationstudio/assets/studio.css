@@ -168,21 +168,7 @@ button:disabled {
 }
 .listener-field-error:empty, .name-field-error:empty { margin: 0; }
 
-.studio-confirmation {
-  width: min(28rem, calc(100% - 2rem));
-  max-height: calc(100% - 2rem);
-  overflow: auto;
-  padding: 1.25rem;
-  color: var(--text);
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: 10px;
-}
-.studio-confirmation::backdrop { background: var(--backdrop); }
-.studio-confirmation h2 { font-size: 1.1rem; }
 .studio-confirmation p { color: var(--muted); }
 #confirmation-warning { color: var(--warning); }
-.confirmation-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: .65rem; }
-.confirmation-actions button { margin: 0; min-height: 44px; }
 #confirmation-accept { color: var(--on-danger); background: var(--danger); }
 #confirmation-accept:hover { background: var(--danger-hover); }

@@ -9,6 +9,7 @@
   <link rel="stylesheet" href="/configuration-studio/control.css">
   <script src="/configuration-studio/control-language.js" defer></script>
   <script src="/configuration-studio/control-navigation.js" defer></script>
+  <script src="/configuration-studio/configuration-name.js" defer></script>
   <script src="/configuration-studio/dashboard.js" defer></script>
 </head>
 <body>
@@ -65,7 +66,7 @@
           </svg>
         </button>
       </header>
-      <p class="notice"><strong data-i18n>Published does not mean Running.</strong> <span data-i18n>Data is in memory and lost on restart. This view uses GET only; it does not manage Runtime.</span></p>
+      <p class="notice"><strong data-i18n>Published does not mean Running.</strong> <span data-i18n>Restarting Control Service clears the in-memory data.</span></p>
       <section id="availability" class="cards" data-i18n-label aria-label="API availability">
         <article class="card"><h2 data-i18n>Control Service</h2><p id="health-status" class="value" role="status" data-i18n>Loading…</p><p class="muted" data-i18n>/health · Control Service availability only</p><p id="health-time" class="muted" data-i18n>Not checked yet</p></article>
         <article class="card"><h2 data-i18n>Runtime</h2><p class="value unavailable" data-i18n>Unavailable</p><p class="muted" data-i18n>No HTTP GET API</p></article>
@@ -76,7 +77,10 @@
       <div id="browser" aria-busy="true">
         <div class="selection-grid">
           <section id="workspaces" class="card"><h2 data-i18n>Workspaces</h2><label for="workspace" data-i18n>Workspace</label><select id="workspace" disabled><option value="" data-i18n>Loading…</option></select><p id="workspace-meta" class="muted" data-i18n>Not loaded</p></section>
-          <section id="configurations" class="card"><h2 data-i18n>Configurations</h2><label for="configuration" data-i18n>Configuration in selected workspace</label><select id="configuration" disabled><option value="" data-i18n>Select a workspace</option></select><p id="configuration-meta" class="muted" data-i18n>Not loaded</p></section>
+          <section id="configurations" class="card"><h2 data-i18n>Configurations</h2><label for="configuration" data-i18n>Configuration in selected workspace</label><select id="configuration" disabled><option value="" data-i18n>Select a workspace</option></select><p id="configuration-meta" class="muted" data-i18n>Not loaded</p>
+            <p id="configuration-description" class="configuration-description" hidden></p>
+            <button type="button" id="edit-configuration" disabled data-i18n>Edit Configuration</button>
+          </section>
         </div>
         <section class="card versions" aria-labelledby="versions-heading">
           <div class="card-heading"><h2 id="versions-heading" data-i18n>Versions</h2><span id="version-count" class="muted" role="status" data-i18n>Select a configuration</span></div>
@@ -107,5 +111,34 @@
       <footer class="muted" data-i18n>No automatic refresh. Use Refresh to reload lists and health. Selections load their nested data once.</footer>
     </div>
   </main>
+  <dialog id="metadata-dialog" class="control-dialog" aria-labelledby="metadata-title">
+    <h2 id="metadata-title" data-i18n>Edit Configuration</h2>
+    <p id="metadata-target" class="muted configuration-description"></p>
+    <button id="metadata-language" type="button" data-i18n>Switch language</button>
+    <form id="metadata-form" novalidate>
+      <fieldset id="metadata-fields" disabled>
+        <label for="metadata-name" data-i18n>Configuration name</label>
+        <textarea id="metadata-name" rows="1" required aria-describedby="metadata-name-error"></textarea>
+        <p id="metadata-name-error" class="error" aria-live="polite"></p>
+        <label for="metadata-description" data-i18n>Description</label>
+        <textarea id="metadata-description" rows="3" aria-describedby="metadata-description-error"></textarea>
+        <p id="metadata-description-error" class="error" aria-live="polite"></p>
+      </fieldset>
+      <p id="metadata-status" class="status" role="status"></p>
+      <div id="metadata-latest" hidden>
+        <h3 data-i18n>Current server values</h3>
+        <dl>
+          <dt data-i18n>Configuration name</dt><dd id="metadata-latest-name" class="configuration-description"></dd>
+          <dt data-i18n>Description</dt><dd id="metadata-latest-description" class="configuration-description"></dd>
+        </dl>
+      </div>
+      <div class="dialog-actions">
+        <button id="metadata-cancel" type="button" autofocus data-i18n>Cancel</button>
+        <button id="metadata-check" type="button" hidden data-i18n>Check latest values</button>
+        <button id="metadata-rebase" type="button" hidden data-i18n>Use latest values as base</button>
+        <button id="metadata-save" type="submit" disabled data-i18n>Save</button>
+      </div>
+    </form>
+  </dialog>
 </body>
 </html>
