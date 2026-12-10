@@ -8,7 +8,9 @@
 
 ## Текущее состояние
 
-Текущая локальная задача — [TASK-158](../docs/tasks/TASK-158-DASHBOARD-VERSION-HISTORY.md), порядок и фильтр истории версий в Dashboard.
+Текущая локальная задача — [TASK-159](../docs/tasks/TASK-159-EDIT-CONFIGURATION-METADATA.md), редактирование имени и описания Configuration из Dashboard.
+
+[TASK-158](../docs/tasks/TASK-158-DASHBOARD-VERSION-HISTORY.md) опубликована через PR #171, merge `5ec818e49a1889d564c6f02f23147164d09514f0`.
 
 [TASK-157](../docs/tasks/TASK-157-OPEN-DASHBOARD-DRAFT.md) опубликована через PR #170, merge `73e55b452e4a80e663b5699604dd9f8c2f64b2cd`. Из Dashboard открывается точный Draft в Studio.
 

@@ -27,7 +27,7 @@ in memory and is lost on restart; the URL is not a reachability check. The
 Studio is not a production Admin UI and does not start or manage Runtime.
 
 The embedded **UWP Control Dashboard** at `/dashboard` adds a Slate Blue shell
-shared with Studio and GET-only browsing of existing Workspaces, Configurations
+shared with Studio and lets you browse existing Workspaces, Configurations
 and Versions. It shows Control Service availability, version state, listener
 host/port, available resource update times and browser fetch times. Runtime,
 Connections and Diagnostics are explicitly unavailable because no HTTP GET API
@@ -35,7 +35,7 @@ is connected. Refresh is manual; there is no polling or WebSocket probing.
 Unsafe JavaScript integer IDs produce an unsupported-response state before
 rendering or nested requests. Raw JSON and secret references are not displayed.
 The unauthenticated service is for trusted localhost/same-origin use only.
-Dashboard does not make the Studio or existing API read-only.
+Dashboard lets you edit a Configuration name and description while keeping its version history.
 The `/health` endpoint confirms Control Service availability only, not Runtime status.
 
 Run locally with Go, without npm or a frontend build:

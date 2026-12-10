@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -130,9 +131,94 @@ func TestHandlerInvalidJSON(t *testing.T) {
 	}
 }
 
+func TestConfigurationConditionalMetadata(t *testing.T) {
+	fixed := time.Date(2026, 12, 10, 5, 0, 0, 0, time.UTC)
+	router := newAPITestRouterWithClock(func() time.Time { return fixed })
+	first := createWorkspace(t, router, "First")
+	second := createWorkspace(t, router, "Second")
+	collection := workspaceConfigurationsPath(first.ID)
+	originalBody := `{"name":"Old","description":"  Original  "}`
+	created := request(t, router, http.MethodPost, collection, originalBody)
+	assertResponseStatus(t, created, http.StatusCreated)
+	initial := decodeConfiguration(t, created)
+	path := configurationPath(first.ID, initial.ID)
+
+	get := func() *httptest.ResponseRecorder {
+		t.Helper()
+		response := request(t, router, http.MethodGet, path, "")
+		assertResponseStatus(t, response, http.StatusOK)
+		return response
+	}
+	put := func(path, body string, tags ...string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(http.MethodPut, path, strings.NewReader(body))
+		for _, tag := range tags {
+			r.Header.Add("If-Match", tag)
+		}
+		recorder := httptest.NewRecorder()
+		router.ServeHTTP(recorder, r)
+		return recorder
+	}
+
+	firstRead := get()
+	tag := firstRead.Header().Get("ETag")
+	if tag == "" || tag[0] != '"' || tag != get().Header().Get("ETag") {
+		t.Fatalf("GET validator %q was missing, weak, or unstable", tag)
+	}
+	assertResponseStatus(t, put(path, originalBody, "W/"+tag), http.StatusPreconditionFailed)
+	assertResponseStatus(t, put(path, originalBody, "bad"), http.StatusBadRequest)
+	assertResponseStatus(t, put(path, originalBody, "*", tag), http.StatusBadRequest)
+	assertResponseStatus(t, put(configurationPath(second.ID, initial.ID), originalBody, tag), http.StatusNotFound)
+	assertResponseStatus(t, put(path, `{"name":"\u0085"}`, tag), http.StatusBadRequest)
+	assertResponseStatus(t, put(path, originalBody, `"other,tag"`, tag), http.StatusOK)
+	if actual := get(); actual.Body.String() != firstRead.Body.String() || actual.Header().Get("ETag") != tag {
+		t.Fatal("conditional no-op changed the representation or validator")
+	}
+
+	bodies := []string{
+		`{"name":"  Новое имя  ","description":"  Original  "}`,
+		`{"name":"Old","description":""}`,
+	}
+	responses := make([]*httptest.ResponseRecorder, len(bodies))
+	var writers sync.WaitGroup
+	for index, body := range bodies {
+		writers.Go(func() { responses[index] = put(path, body, tag) })
+	}
+	writers.Wait()
+
+	var winner Configuration
+	stale := 0
+	for _, response := range responses {
+		switch response.Code {
+		case http.StatusOK:
+			winner = decodeConfiguration(t, response)
+			if response.Header().Get("ETag") != "" {
+				t.Fatal("PUT returned a validator for a transformed representation")
+			}
+		case http.StatusPreconditionFailed:
+			assertErrorCode(t, response, "configuration_changed")
+			stale++
+		default:
+			t.Fatalf("unexpected PUT response %d: %s", response.Code, response.Body)
+		}
+	}
+	latest := get()
+	nextTag := latest.Header().Get("ETag")
+	if stale != 1 || winner != decodeConfiguration(t, latest) || nextTag == tag ||
+		winner.ID != initial.ID || winner.WorkspaceID != initial.WorkspaceID ||
+		winner.CreatedAt != initial.CreatedAt || winner.UpdatedAt != initial.UpdatedAt {
+		t.Fatalf("concurrent responses or immutable fields mismatch: stale=%d winner=%+v", stale, winner)
+	}
+	assertResponseStatus(t, put(path, `{"name":"Old"}`), http.StatusOK)
+	assertResponseStatus(t, put(path, originalBody, nextTag), http.StatusPreconditionFailed)
+	assertResponseStatus(t, put(path, `{"name":"Old","description":"  "}`, "*"), http.StatusOK)
+	if stored := decodeConfiguration(t, get()); stored.Description != "  " {
+		t.Fatalf("description whitespace changed: %q", stored.Description)
+	}
+	assertResponseStatus(t, request(t, router, http.MethodDelete, path, ""), http.StatusNoContent)
+	assertResponseStatus(t, put(path, originalBody, nextTag), http.StatusNotFound)
+}
+
 func newAPITestRouter() http.Handler {
-	workspaceRepository := workspace.NewMemoryWorkspaceRepository()
-	configurationRepository := NewMemoryConfigurationRepository()
 	nextTime := time.Date(2026, 7, 12, 12, 0, 0, 0, time.UTC)
 	now := func() time.Time {
 		current := nextTime
@@ -140,6 +226,12 @@ func newAPITestRouter() http.Handler {
 		return current
 	}
 
+	return newAPITestRouterWithClock(now)
+}
+
+func newAPITestRouterWithClock(now func() time.Time) http.Handler {
+	workspaceRepository := workspace.NewMemoryWorkspaceRepository()
+	configurationRepository := NewMemoryConfigurationRepository()
 	workspaceService := workspace.NewWorkspaceService(workspaceRepository, configurationRepository, now)
 	configurationService := NewService(configurationRepository, workspaceRepository, now)
 	workspaceHandler := workspace.NewHandler(workspaceService)

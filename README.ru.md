@@ -28,7 +28,7 @@ reachability. Studio не является production Admin UI и не запу�
 не управляет им.
 
 Встроенный **UWP Control Dashboard** на `/dashboard` добавляет общую со Studio
-оболочку Slate Blue и GET-only просмотр существующих Workspaces, Configurations
+оболочку Slate Blue и просмотр существующих Workspaces, Configurations
 и Versions. Он показывает доступность Control Service, state версий, listener
 host/port, доступное время изменения ресурса и время получения данных в браузере.
 Runtime, Connections и Diagnostics явно недоступны: HTTP GET API не подключён.
@@ -36,7 +36,7 @@ Refresh выполняется вручную; polling и WebSocket probes от�
 Небезопасные для JavaScript integer IDs вызывают unsupported-response state до
 вывода и вложенных запросов. Raw JSON и secret references не отображаются.
 Unauthenticated сервис предназначен только для trusted localhost/same-origin.
-Dashboard не делает Studio или существующий API read-only.
+В Dashboard можно изменить имя и описание Configuration с сохранением истории версий.
 Endpoint `/health` подтверждает только доступность Control Service, не Runtime status.
 
 Локальный запуск с Go, без npm и frontend build:

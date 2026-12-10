@@ -92,6 +92,7 @@ function start(route, storage = new Map(), origin = "http://localhost") {
     fetch: async (url, options) => { requests.push({ url, options }); return route(url, options); },
   });
   vm.runInContext(languageScript, environment, { filename: "control-language.js" });
+  vm.runInContext(fs.readFileSync(path.join(__dirname, "assets/configuration-name.js"), "utf8"), environment);
   vm.runInContext(script, environment, { filename: "studio.js" });
   return {
     nodes, requests, document: environment.document, timers, confirms, decisions, windowEvents, navigation, navigationAttempts,

@@ -12,11 +12,13 @@ const base = "/api/v1/workspaces";
 class Element {
   constructor(tag = "div") {
     this.tag = tag; this.children = []; this.attributes = {}; this.listeners = {};
-    this.disabled = false; this._text = ""; this._value = "";
+    this.disabled = false; this._text = ""; this._value = ""; this.hidden = false;
   }
   get textContent() { return this._text + this.children.map((c) => c.textContent).join(""); }
   set textContent(value) { this._text = String(value); this.children = []; }
   get options() { return this.children; }
+  removeAttribute(key) { delete this.attributes[key]; }
+  click() { return this.fire("click"); }
   get value() { return this._value; }
   set value(value) {
     this._value = this.tag !== "select" || this.children.some((c) => c.value === String(value)) ? String(value) : "";
@@ -33,9 +35,9 @@ class Element {
   }
   async fire(event, details) { await this.listeners[event]?.(details); }
 }
-const response = (data, status = 200, type = "application/json") => ({
+const response = (data, status = 200, type = "application/json", tag = null) => ({
   ok: status >= 200 && status < 300, status,
-  headers: { get: () => type }, json: async () => data,
+  headers: { get: (name) => name.toLowerCase() === "etag" ? tag : type }, json: async () => data,
 });
 const deferred = () => {
   let resolve, reject;
@@ -44,7 +46,13 @@ const deferred = () => {
 };
 async function settle() { for (let i = 0; i < 8; i++) await new Promise(setImmediate); }
 function start(routes = {}, storage = new Map()) {
-  const nodes = Object.fromEntries(["control-language", "control-language-code", "workspace", "configuration", "version-filter", "versions", "version-count", "workspace-meta", "configuration-meta", "health-status", "health-time", "browser", "refresh", "data-status"].map((id) => [id, new Element(["workspace", "configuration", "version-filter"].includes(id) ? "select" : "div")]));
+  const metadataNodes = [
+    "edit-configuration", "configuration-description", "metadata-dialog", "metadata-name", "metadata-description",
+    "metadata-name-error", "metadata-description-error", "metadata-save", "metadata-cancel", "metadata-check",
+    "metadata-rebase", "metadata-status", "metadata-fields", "metadata-latest", "metadata-latest-name",
+    "metadata-latest-description", "metadata-target", "metadata-form", "metadata-language",
+  ];
+  const nodes = Object.fromEntries([...metadataNodes, "control-language", "control-language-code", "workspace", "configuration", "version-filter", "versions", "version-count", "workspace-meta", "configuration-meta", "health-status", "health-time", "browser", "refresh", "data-status"].map((id) => [id, new Element(["workspace", "configuration", "version-filter"].includes(id) ? "select" : "div")]));
   for (const value of ["all", "Draft", "Published", "Archived"]) {
     const option = new Element("option");
     option.value = value;
@@ -77,6 +85,13 @@ function start(routes = {}, storage = new Map()) {
       documentEvent("focusin", node);
     };
   }
+  nodes["metadata-name"].id = "metadata-name";
+  nodes["metadata-description"].id = "metadata-description";
+  nodes["metadata-dialog"].showModal = () => {
+    nodes["metadata-dialog"].open = true;
+    nodes["metadata-cancel"].focus();
+  };
+  nodes["metadata-dialog"].close = () => { nodes["metadata-dialog"].open = false; };
   nodes.refresh.contains = (node) => node === nodes.refresh;
   let disabled = false;
   Object.defineProperty(nodes.refresh, "disabled", {
@@ -107,6 +122,7 @@ function start(routes = {}, storage = new Map()) {
     },
   });
   vm.runInContext(languageScript, environment, { filename: "control-language.js" });
+  vm.runInContext(fs.readFileSync(path.join(__dirname, "assets/configuration-name.js"), "utf8"), environment);
   vm.runInContext(script, environment, { filename: "dashboard.js" });
   return {
     nodes, requests, routes, timers, windowEvents, document, documentEvent,
@@ -123,6 +139,161 @@ function populated(extra = {}) {
     ...extra,
   });
 }
+
+const editPath = base + "/1/configurations/3";
+const savedConfiguration = { id: 3, workspaceId: 1, name: "listener", description: "  existing\r\nvalue  " };
+const validator = '"old"';
+const submitEvent = { preventDefault() {} };
+
+async function openMetadata(app) {
+  await settle();
+  await app.select("workspace", "1");
+  await app.select("configuration", "3");
+  await app.nodes["edit-configuration"].click();
+  assert.equal(app.nodes["metadata-dialog"].open, true);
+}
+
+function writes(app) {
+  return app.requests.filter(({ options }) => options.method === "PUT");
+}
+
+test("metadata reads current values, validates Unicode, and saves once without losing version context", async () => {
+  const put = deferred();
+  const app = populated({ [editPath]: ({ method }) => method === "GET"
+    ? response(savedConfiguration, 200, "application/json", validator) : put.promise });
+  await openMetadata(app);
+  const { nodes } = app;
+  assert.equal(app.document.activeElement, nodes["metadata-name"]);
+  assert.equal(nodes["metadata-name"].value, "listener");
+  assert.equal(nodes["metadata-description"].value, savedConfiguration.description);
+  await app.select("version-filter", "Published");
+  await nodes["metadata-language"].click();
+  nodes["metadata-name"].value = "\u0085";
+  await nodes["metadata-form"].fire("submit", submitEvent);
+  assert.equal(writes(app).length, 0);
+  assert.equal(nodes["metadata-name"].getAttribute("aria-invalid"), "true");
+  assert.equal(app.document.activeElement, nodes["metadata-name"]);
+  nodes["metadata-name"].value = "\u0085" + "😀".repeat(100) + "\u0085";
+  nodes["metadata-description"].value = "😀".repeat(1001);
+  await nodes["metadata-form"].fire("submit", submitEvent);
+  assert.equal(writes(app).length, 0);
+  assert.equal(app.document.activeElement, nodes["metadata-description"]);
+  nodes["metadata-description"].value = savedConfiguration.description;
+  const previousHistory = nodes.versions.children[0];
+  const pending = nodes["metadata-form"].fire("submit", submitEvent);
+  await nodes["metadata-form"].fire("submit", submitEvent);
+  assert.equal(writes(app).length, 1);
+  assert.equal(writes(app)[0].options.headers["If-Match"], validator);
+  assert.deepEqual(JSON.parse(writes(app)[0].options.body), {
+    name: "😀".repeat(100), description: savedConfiguration.description,
+  });
+  put.resolve(response({ ...savedConfiguration, name: "😀".repeat(100) }));
+  await pending;
+  assert.equal(nodes["metadata-dialog"].open, false);
+  assert.equal(nodes.configuration.value, "3");
+  assert.equal(nodes["version-filter"].value, "Published");
+  assert.equal(nodes.versions.children[0], previousHistory);
+  assert.equal(app.document.activeElement, nodes["edit-configuration"]);
+  assert.match(nodes["data-status"].textContent, /актуальны/);
+});
+
+test("cancel and no-op metadata edits perform no writes", async () => {
+  const app = populated({ [editPath]: response(savedConfiguration, 200, "application/json", validator) });
+  await openMetadata(app);
+  const { nodes } = app;
+  nodes["metadata-name"].value = "Different";
+  await nodes["metadata-dialog"].fire("cancel", submitEvent);
+  assert.equal(nodes["metadata-dialog"].open, false);
+  await nodes["edit-configuration"].click();
+  nodes["metadata-name"].value = "  listener  ";
+  await nodes["metadata-form"].fire("submit", submitEvent);
+  assert.equal(nodes["metadata-dialog"].open, false);
+  assert.equal(writes(app).length, 0);
+});
+
+test("conflict preserves input and rebases only after explicit comparison", async () => {
+  let latest = savedConfiguration;
+  let tag = validator;
+  const app = populated({ [editPath]: ({ method }) => method === "GET"
+    ? response(latest, 200, "application/json", tag) : response({}, 412) });
+  await openMetadata(app);
+  const { nodes } = app;
+  nodes["metadata-name"].value = "Different";
+  latest = { ...latest, description: "Changed in another tab" };
+  tag = '"fresh"';
+  await nodes["metadata-form"].fire("submit", submitEvent);
+  assert.equal(nodes["metadata-name"].value, "Different");
+  assert.equal(nodes["metadata-save"].disabled, true);
+  await nodes["metadata-check"].click();
+  assert.equal(nodes["metadata-latest-description"].textContent, latest.description);
+  assert.equal(nodes["metadata-save"].disabled, true);
+  await nodes["metadata-rebase"].click();
+  assert.equal(nodes["metadata-name"].value, "Different");
+  assert.equal(nodes["metadata-description"].value, latest.description);
+  assert.equal(writes(app).length, 1);
+  await nodes["metadata-form"].fire("submit", submitEvent);
+  assert.equal(writes(app)[1].options.headers["If-Match"], tag);
+});
+
+test("rebasing ignores whitespace-only name edits and preserves an external rename", async () => {
+  let latest = savedConfiguration;
+  const app = populated({ [editPath]: ({ method }) => method === "GET"
+    ? response(latest, 200, "application/json", validator) : response({}, 412) });
+  await openMetadata(app);
+  const { nodes } = app;
+  nodes["metadata-name"].value = "  listener  ";
+  nodes["metadata-description"].value = "My edits";
+  latest = { ...latest, name: "Externally renamed" };
+  await nodes["metadata-form"].fire("submit", submitEvent);
+  await nodes["metadata-check"].click();
+  await nodes["metadata-rebase"].click();
+  assert.equal(nodes["metadata-name"].value, "Externally renamed");
+  assert.equal(nodes["metadata-description"].value, "My edits");
+});
+
+test("unknown Save checks the current resource before any retry and removed resource keeps input", async () => {
+  let removed = false;
+  let latest = savedConfiguration;
+  const app = populated({ [editPath]: ({ method }) => {
+    if (method === "GET") return removed ? response({}, 404) : response(latest, 200, "application/json", validator);
+    latest = { ...latest, description: "" };
+    return response({}, 502);
+  } });
+  await openMetadata(app);
+  const { nodes } = app;
+  nodes["metadata-description"].value = "";
+  await nodes["metadata-form"].fire("submit", submitEvent);
+  assert.equal(nodes["metadata-save"].disabled, true);
+  assert.equal(nodes["metadata-description"].readOnly, true);
+  await nodes["metadata-check"].click();
+  assert.equal(nodes["metadata-dialog"].open, false);
+  assert.equal(writes(app).length, 1);
+  await nodes["edit-configuration"].click();
+  nodes["metadata-description"].value = "unsaved";
+  await nodes["metadata-form"].fire("submit", submitEvent);
+  removed = true;
+  await nodes["metadata-check"].click();
+  assert.equal(nodes["metadata-description"].value, "unsaved");
+  assert.equal(nodes["metadata-description"].readOnly, true);
+  assert.equal(nodes["metadata-save"].disabled, true);
+  assert.equal(writes(app).length, 2);
+});
+
+test("a late metadata GET cannot populate or reopen the editor for a previous selection", async () => {
+  const waiting = deferred();
+  const app = populated({ [editPath]: () => waiting.promise });
+  await settle();
+  await app.select("workspace", "1");
+  await app.select("configuration", "3");
+  const pending = app.nodes["edit-configuration"].click();
+  await app.select("workspace", "2");
+  waiting.resolve(response(savedConfiguration, 200, "application/json", validator));
+  await pending;
+  assert.equal(app.nodes["metadata-dialog"].open, false);
+  assert.equal(app.nodes["metadata-name"].value, "");
+  assert.equal(app.nodes.workspace.value, "2");
+  assert.equal(writes(app).length, 0);
+});
 
 function versionWithTimeouts(id, number, state, timeouts, configurationId = 3) {
   return { id, number, state, configurationId, listener: { host: "::1", port: 8080, timeouts } };
