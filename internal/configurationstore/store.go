@@ -160,7 +160,7 @@ func checkHeader(file *os.File) error {
 	if !bytes.Equal(header[:16], []byte("SQLite format 3\x00")) || binary.BigEndian.Uint32(header[68:72]) != applicationID {
 		return errors.New("file is not a UWP configuration database")
 	}
-	if version := binary.BigEndian.Uint32(header[60:64]); version != schemaVersion {
+	if version := binary.BigEndian.Uint32(header[60:64]); version != schemaVersion && version != operatorSchemaVersion {
 		return fmt.Errorf("unsupported configuration database schema %d", version)
 	}
 	return nil

@@ -34,7 +34,7 @@ Connections and Diagnostics are explicitly unavailable because no HTTP GET API
 is connected. Refresh is manual; there is no polling or WebSocket probing.
 Unsafe JavaScript integer IDs produce an unsupported-response state before
 rendering or nested requests. Raw JSON and secret references are not displayed.
-The unauthenticated service is for trusted localhost/same-origin use only.
+Control Service binds to loopback and requires an operator sign-in. The quick start covers local setup and the same-host HTTPS proxy profile.
 Dashboard lets you edit a Configuration name and description while keeping its version history.
 The `/health` endpoint confirms Control Service availability only, not Runtime status.
 

@@ -2,6 +2,23 @@
 const ControlLanguage = (() => {
   // The English source message is the key and the fallback for missing translations.
   const russian = {
+    "Operator sign-in · UWP Control": "Вход оператора · UWP Control",
+    "Operator sign-in": "Вход оператора",
+    "Operator password": "Пароль оператора",
+    "Sign in": "Войти",
+    "Sign out": "Выйти",
+    "Operator access": "Доступ оператора",
+    "Protected Control Service": "Защищённый Control Service",
+    "Sign-in failed. Check your password.": "Вход не выполнен. Проверьте пароль.",
+    "The sign-in form expired. Enter your password again.": "Срок действия формы истёк. Введите пароль ещё раз.",
+    "Too many sign-in attempts. Try again shortly.": "Слишком много попыток входа. Повторите немного позже.",
+    "Operator session expired": "Сессия оператора истекла",
+    "Sign in in a new tab, then return here. Your last action will not be sent again.": "Войдите в новой вкладке и вернитесь сюда. Последнее действие не будет отправлено повторно.",
+    "Open sign-in": "Открыть вход",
+    "Check session": "Проверить сессию",
+    "Sign in, then check the session again.": "Войдите и проверьте сессию ещё раз.",
+    "Sign-out could not be confirmed.": "Не удалось подтвердить выход.",
+    "The stored Draft changed after sign-in. Reload Draft before editing or publishing.": "Черновик изменился. Перезагрузите его перед редактированием или публикацией.",
     "Dashboard · UWP Control": "Панель управления · UWP Control",
     "Local Configuration Studio": "Локальная студия конфигураций",
     "Skip to content": "Перейти к содержимому",

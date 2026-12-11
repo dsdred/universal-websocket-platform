@@ -9,6 +9,7 @@
   <link rel="stylesheet" href="/configuration-studio/control.css">
   <script src="/configuration-studio/control-language.js" defer></script>
   <script src="/configuration-studio/control-navigation.js" defer></script>
+  <script src="/configuration-studio/operator.js" defer></script>
   <script src="/configuration-studio/configuration-name.js" defer></script>
   <script src="/configuration-studio/dashboard.js" defer></script>
 </head>
@@ -35,7 +36,9 @@
       <span class="nav-label" data-i18n>System</span>
       <a href="#availability" data-i18n>API availability</a>
     </nav>
-    <p class="sidebar-note"><span data-i18n>Trusted localhost only</span><br><span data-i18n>Unauthenticated Control Service</span></p>
+    <button id="operator-logout" type="button" data-i18n>Sign out</button>
+    <p id="operator-logout-status" role="status"></p>
+    <p class="sidebar-note"><span data-i18n>Operator access</span><br><span data-i18n>Protected Control Service</span></p>
   </aside>
   <main id="main" class="control-main">
     <header class="topbar">
@@ -139,6 +142,13 @@
         <button id="metadata-save" type="submit" disabled data-i18n>Save</button>
       </div>
     </form>
+  </dialog>
+  <dialog id="operator-sign-in">
+    <h2 data-i18n>Operator session expired</h2>
+    <p data-i18n>Sign in in a new tab, then return here. Your last action will not be sent again.</p>
+    <p><a href="/login" target="_blank" rel="noopener" data-i18n>Open sign-in</a></p>
+    <button id="operator-resume" type="button" data-i18n>Check session</button>
+    <p id="operator-session-status" role="status"></p>
   </dialog>
 </body>
 </html>

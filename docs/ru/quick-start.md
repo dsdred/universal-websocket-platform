@@ -2,10 +2,7 @@
 
 [English version](../en/quick-start.md) · [Главная документации](README.md) · [README проекта](../../README.ru.md)
 
-Запускайте UWP Control только в trusted local development. Control Service
-не имеет authentication; сохраняйте loopback-привязку. Инструкция относится
-к текущему репозиторию, который содержит более поздние изменения, чем tagged
-релиз `v0.1.0-alpha`. Это не инструкция production-развёртывания.
+Запускайте UWP Control на loopback. Для работы с Dashboard, Configuration Studio и Control API оператору нужно войти в систему.
 
 ## Требования
 
@@ -27,6 +24,7 @@ $env:UWP_STORAGE_PATH = Join-Path $storageDirectory "configuration.sqlite"
 $env:UWP_HTTP_HOST = "127.0.0.1"
 $env:UWP_HTTP_PORT = "18085"
 go run ./cmd/control-service --init-storage
+go run ./cmd/control-service operator init
 go run ./cmd/control-service
 ```
 
@@ -37,6 +35,7 @@ mkdir -p "$HOME/.local/share/uwp"
 export UWP_STORAGE_PATH="$HOME/.local/share/uwp/configuration.sqlite"
 export UWP_HTTP_HOST=127.0.0.1 UWP_HTTP_PORT=18085
 go run ./cmd/control-service --init-storage
+go run ./cmd/control-service operator init
 go run ./cmd/control-service
 ```
 
@@ -74,6 +73,30 @@ Escape оставляет черновик открытым. При обновл
 оформление следует настройке ОС. Браузер использует сохранённую
 палитру на обеих страницах одного origin. Тема меняется сразу,
 сохраняя несохранённые правки Draft и ошибки валидации.
+
+## Вход и восстановление доступа
+
+Откройте Dashboard или Studio и введите пароль, заданный при настройке.
+Перед уходом с рабочего места нажмите **Выйти**. Перезапуск отзывает все
+сессии. Когда Studio или Dashboard требует повторного входа, войдите в
+новой вкладке и нажмите **Проверить сессию** в исходной. Перед повтором
+операции проверьте обновлённое состояние.
+
+Для существующей базы TASK-160 остановите Control Service, сохраните
+резервную копию файла при выключенном сервисе и запустите новый бинарник
+с `operator init`, сохранив прежний путь. Команда мигрирует SQLite v1 в v2
+и создаёт оператора в одной транзакции. Старый бинарник не открывает v2.
+Для восстановления доступа остановите сервис и выполните `operator reset-password`
+для того же файла. Обе команды требуют интерактивного терминала и дважды
+запрашивают пароль без отображения. Минимум 15 символов, максимум 1024 байта UTF-8.
+
+## Профиль Internal Server
+
+Привяжите Control Service к loopback и задайте `UWP_OPERATOR_ORIGIN`, например
+`https://control.example.internal`. На том же узле запустите TLS-прокси, направьте
+его к loopback-сервису и сохраняйте канонический Host запроса. Прокси
+завершает TLS, а Control Service проверяет оператора. Локальные процессы
+находятся внутри сетевой границы backend. Профиль и модель угроз описаны в [ADR-0007](adr/0007-operator-security.md).
 
 ## Создание и публикация конфигурации
 

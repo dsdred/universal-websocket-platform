@@ -20,6 +20,8 @@ The repository currently contains an Alpha foundation rather than a production-r
 
 ### Configuration
 
+- [TASK-161](../../tasks/TASK-161-OPERATOR-SECURITY.md) adds operator sign-in for Control Service and an offline SQLite v2 migration. Local development uses loopback HTTP. Internal Server uses HTTPS through a same-host reverse proxy. See [ADR-0007](../adr/0007-operator-security.md).
+
 - [TASK-143](../../tasks/TASK-143-STYLED-CONFIRMATION-DIALOGS.md) shipped EN/RU Studio confirmation dialogs for internal navigation and discarding Draft edits in PR #143. Native reload protection remains active. Owner Acceptance closed with 6/6 manual scenarios passing on port 18144.
 - [TASK-141](../../tasks/TASK-141-CONTROL-THEMES.md) adds a shared Light/Dark button to Studio and Dashboard. The theme follows the OS when no Light or Dark preference is saved. Theme changes preserve Draft edits and issue no API requests. The [Owner Acceptance record](../../tasks/TASK-141-CONTROL-THEMES.md#owner-acceptance-closure) covers the published version.
 

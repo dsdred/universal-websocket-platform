@@ -453,7 +453,7 @@ async function requestJSON(path, method, expectedStatus, body, signal) {
     options.body = JSON.stringify(body);
   }
   try {
-    const response = await fetch(path, options);
+    const response = await (typeof UWPOperator === "undefined" ? fetch : UWPOperator.send)(path, options);
     if (response.status !== expectedStatus) {
       const failure = Object.assign(new RequestError(message("Control Service returned HTTP {0}.", response.status)), { status: response.status });
       const listenerValidation = response.status === 400 && method === "PUT" && path.endsWith("/listener");
@@ -1357,6 +1357,22 @@ startAnotherButton.addEventListener("click", (event) => {
     locked = false; startAnotherButton.hidden = true;
     return updateMode();
   }, "Discard local Draft edits?", true);
+});
+if (typeof UWPOperator !== "undefined") UWPOperator.onResume(async () => {
+  if (publicationRecovery) return refreshPublication();
+  if (createPublishRecovery) return checkSavedVersion();
+  if (!openedDraft) return;
+  const target = openedDraft;
+  const versions = await readVersions(target);
+  if (!sameDraftSelection(target)) return;
+  const current = observedVersion(versions, target);
+  const reason = draftUnavailableReason(current);
+  if (reason) markDraftStale(target, reason);
+  else if (target.updatedAt !== current.updatedAt) {
+    staleDraft = "The stored Draft changed after sign-in. Reload Draft before editing or publishing.";
+    draftStatus(staleDraft);
+  }
+  syncControls();
 });
 const startupParams = new URL(window.location.href).searchParams;
 if (dashboardContextKeys.some((key) => startupParams.has(key))) {

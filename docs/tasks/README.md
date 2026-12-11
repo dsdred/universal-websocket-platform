@@ -1,6 +1,8 @@
 # Task Records
 
-[TASK-160 — Долговечное хранение конфигураций](TASK-160-PERSISTENT-CONFIGURATION-STORAGE.md) — In Progress.
+[TASK-161 — Operator Security](TASK-161-OPERATOR-SECURITY.md) — In Progress.
+
+[TASK-160 — Долговечное хранение конфигураций](TASK-160-PERSISTENT-CONFIGURATION-STORAGE.md) — Published ([PR #173](https://github.com/dsdred/universal-websocket-platform/pull/173)).
 
 [TASK-159 — Редактирование метаданных Configuration](TASK-159-EDIT-CONFIGURATION-METADATA.md) опубликована через [PR #172](https://github.com/dsdred/universal-websocket-platform/pull/172), merge `4dc9116067e6d2a631296d4a137a3f18ee4364e1`.
 

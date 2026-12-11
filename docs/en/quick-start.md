@@ -2,10 +2,7 @@
 
 [Russian version](../ru/quick-start.md) · [Documentation home](README.md) · [Project README](../../README.md)
 
-Run UWP Control in a trusted local development environment. The Control Service
-is unauthenticated; keep it on loopback. This guide uses the current repository,
-which includes later work than the tagged `v0.1.0-alpha` release. It is not a
-production deployment guide.
+Run UWP Control on loopback. An operator must sign in to use Dashboard, Configuration Studio or the Control API.
 
 ## Requirements
 
@@ -27,6 +24,7 @@ $env:UWP_STORAGE_PATH = Join-Path $storageDirectory "configuration.sqlite"
 $env:UWP_HTTP_HOST = "127.0.0.1"
 $env:UWP_HTTP_PORT = "18085"
 go run ./cmd/control-service --init-storage
+go run ./cmd/control-service operator init
 go run ./cmd/control-service
 ```
 
@@ -37,6 +35,7 @@ mkdir -p "$HOME/.local/share/uwp"
 export UWP_STORAGE_PATH="$HOME/.local/share/uwp/configuration.sqlite"
 export UWP_HTTP_HOST=127.0.0.1 UWP_HTTP_PORT=18085
 go run ./cmd/control-service --init-storage
+go run ./cmd/control-service operator init
 go run ./cmd/control-service
 ```
 
@@ -74,6 +73,30 @@ Beside EN/RU, select the sun to switch to **Light** or the moon to switch to
 appearance changes. The browser shares the saved palette across both pages
 of the same origin. Switching takes effect immediately and keeps unsaved
 Draft edits and validation feedback.
+
+## Operator sign-in and recovery
+
+Open Dashboard or Studio and enter the passphrase you set during operator setup.
+Use **Sign out** before leaving the workstation. Restart revokes all sessions.
+When Studio or Dashboard asks you to sign in again, finish sign-in in the new
+tab, then select **Check session** in the original tab. Review the refreshed
+state before retrying an edit.
+
+For an existing TASK-160 database, stop Control Service, back up the offline
+database, keep its existing storage path and run the new binary with
+`operator init`. This migrates SQLite v1 to v2 and creates the operator in
+one transaction. The old binary cannot open v2. To restore access, stop
+Control Service and run `operator reset-password` against the same file.
+Both commands require an interactive terminal and prompt twice without echo.
+Use at least 15 characters. Long passphrases are supported up to 1024 UTF-8 bytes.
+
+## Internal Server profile
+
+Bind Control Service to loopback and set `UWP_OPERATOR_ORIGIN`, for example
+`https://control.example.internal`. Run a TLS reverse proxy on the same host, forward to
+the loopback listener and preserve the canonical request Host. The proxy
+terminates TLS and Control Service verifies the operator. Local processes
+are inside the backend network boundary. Read [ADR-0007](adr/0007-operator-security.md) for the profile and threat model.
 
 ## Create and publish a configuration
 
