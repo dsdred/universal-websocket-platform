@@ -20,6 +20,8 @@ Universal WebSocket Platform — open-source платформа для созд�
 
 ### Configuration
 
+- [TASK-161](../../tasks/TASK-161-OPERATOR-SECURITY.md) добавляет вход оператора в Control Service и автономную миграцию SQLite v2. Для локальной разработки используется HTTP на loopback. Профиль Internal Server использует HTTPS через прокси на том же узле. См. [ADR-0007](../adr/0007-operator-security.md).
+
 - [TASK-143](../../tasks/TASK-143-STYLED-CONFIRMATION-DIALOGS.md) опубликовала в PR #143 диалоги EN/RU для внутренних переходов и сброса правок Draft в Studio. Нативная защита при перезагрузке сохраняется. Приёмка Owner завершена, 6 из 6 ручных сценариев прошли на порту 18144.
 - [TASK-141](../../tasks/TASK-141-CONTROL-THEMES.md) добавляет общую кнопку Light/Dark в Studio и Dashboard. Тема следует настройке ОС, пока светлая или тёмная тема не сохранена. Смена темы сохраняет правки Draft и не выполняет API-запросы. [Запись Owner Acceptance](../../tasks/TASK-141-CONTROL-THEMES.md#owner-acceptance-closure) относится к опубликованной версии.
 

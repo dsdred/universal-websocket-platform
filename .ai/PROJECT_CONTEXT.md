@@ -8,7 +8,7 @@
 
 ## Текущее состояние
 
-Текущая задача — [TASK-160](../docs/tasks/TASK-160-PERSISTENT-CONFIGURATION-STORAGE.md), долговечное хранилище Control Service на SQLite. TASK-159 опубликована через [PR #172](https://github.com/dsdred/universal-websocket-platform/pull/172), merge `4dc9116067e6d2a631296d4a137a3f18ee4364e1`.
+Текущая задача — [TASK-161](../docs/tasks/TASK-161-OPERATOR-SECURITY.md), защита Control Service. TASK-160 опубликована через [PR #173](https://github.com/dsdred/universal-websocket-platform/pull/173), merge `a2849c9efbbc9b73898e7cc7a605ab9e30797d54`.
 
 [TASK-158](../docs/tasks/TASK-158-DASHBOARD-VERSION-HISTORY.md) опубликована через PR #171, merge `5ec818e49a1889d564c6f02f23147164d09514f0`.
 
@@ -137,7 +137,7 @@ Terminal `Consumed(P10) / NoneTerminal / Unissued`. Historical task record со�
 В исходном срезе TASK-127 встроенный GET-only `/dashboard` показывает фактическую доступность Control Service,
 Workspace -> Configuration -> Versions, state, listener host/port и available updatedAt.
 Общая responsive Slate Blue оболочка сохраняет Studio `/` и create/publish flow.
-Только trusted localhost/same-origin; сервис остаётся unauthenticated. Manual Refresh
+На момент этого этапа поддерживался trusted localhost/same-origin. Текущая граница доступа определена в ADR-0007. Manual Refresh
 без polling/probes; loading/empty/offline/error/unsupported states. Unsafe uint64 IDs
 отклоняются до вывода и дальнейших запросов; raw JSON и secret references скрыты.
 Время получения данных в браузере отделено от resource updatedAt. `/health` подтверждает

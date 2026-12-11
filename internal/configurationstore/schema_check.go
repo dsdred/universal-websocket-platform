@@ -9,8 +9,20 @@ import (
 )
 
 func checkSchema(ctx context.Context, tx *sql.Tx) error {
+	version, err := readSchemaVersion(ctx, tx)
+	if err != nil {
+		return err
+	}
+	definition := schema
+	switch version {
+	case schemaVersion:
+	case operatorSchemaVersion:
+		definition += operatorSchema
+	default:
+		return errors.New("unsupported configuration database schema")
+	}
 	var expected []string
-	for statement := range strings.SplitSeq(schema, ";") {
+	for statement := range strings.SplitSeq(definition, ";") {
 		normalized := strings.Join(strings.Fields(statement), " ")
 		if strings.HasPrefix(normalized, "CREATE ") {
 			expected = append(expected, normalized)
@@ -36,7 +48,7 @@ func checkSchema(ctx context.Context, tx *sql.Tx) error {
 	slices.Sort(expected)
 	slices.Sort(actual)
 	if !slices.Equal(expected, actual) {
-		return errors.New("configuration database schema objects do not match schema v1")
+		return errors.New("configuration database schema objects do not match the declared schema")
 	}
 
 	var consistent bool

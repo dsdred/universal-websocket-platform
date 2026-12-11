@@ -34,7 +34,7 @@ Runtime, Connections и Diagnostics явно недоступны: HTTP GET API 
 Refresh выполняется вручную; polling и WebSocket probes отсутствуют.
 Небезопасные для JavaScript integer IDs вызывают unsupported-response state до
 вывода и вложенных запросов. Raw JSON и secret references не отображаются.
-Unauthenticated сервис предназначен только для trusted localhost/same-origin.
+Control Service слушает loopback и требует входа оператора. Быстрый старт описывает локальную настройку и профиль HTTPS-прокси на том же узле.
 В Dashboard можно изменить имя и описание Configuration с сохранением истории версий.
 Endpoint `/health` подтверждает только доступность Control Service, не Runtime status.
 

@@ -19,3 +19,4 @@
 - [`0004-handshake-runtime-dependencies.md`](0004-handshake-runtime-dependencies.md) — read-only Runtime capabilities для admission и lifecycle context Handshake.
 - [`0005-production-runtime-observation.md`](0005-production-runtime-observation.md) — Draft proposal sampled Runtime lifecycle observation, source evidence и validity; production admission blocked.
 - [`0006-persistent-configuration-storage.md`](0006-persistent-configuration-storage.md) — SQLite для конфигураций, транзакционные границы и профиль эксплуатации.
+- [ADR-0007](0007-operator-security.md) — доступ оператора, учётная запись, сессии и профили запуска.

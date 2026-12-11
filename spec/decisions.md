@@ -1,5 +1,7 @@
 # Перечень решений
 
+[ADR-0007](../docs/ru/adr/0007-operator-security.md) утверждает локальную учётную запись оператора, серверную сессию и единую границу доступа Control Service.
+
 [ADR-0006](../docs/ru/adr/0006-persistent-configuration-storage.md) утверждает
 SQLite для долговечных Workspace, Configuration и ConfigurationVersion.
 Транзакции охватывают связанные доменные операции. Runtime containment

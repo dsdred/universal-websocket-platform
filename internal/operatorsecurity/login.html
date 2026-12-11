@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title data-i18n>Operator sign-in · UWP Control</title>
+  <link rel="icon" href="/favicon.ico">
+  <script src="/configuration-studio/control-theme.js"></script>
+  <link rel="stylesheet" href="/configuration-studio/control.css">
+  <script src="/configuration-studio/control-language.js" defer></script>
+</head>
+<body>
+  <main class="control-main">
+    <header class="topbar">
+      <strong>UWP Control</strong>
+      <div class="control-preferences">
+        <button id="control-theme" type="button" aria-labelledby="theme-switch-light">
+          <span id="theme-switch-light" data-i18n>Switch to light theme</span>
+          <span id="theme-switch-dark" data-i18n hidden>Switch to dark theme</span>
+        </button>
+        <button id="control-language" type="button"><span id="control-language-code">EN</span></button>
+      </div>
+    </header>
+    <div class="content">
+      <section class="card">
+        <h1 data-i18n>Operator sign-in</h1>
+        {{if .Message}}<p role="alert" data-i18n>{{.Message}}</p>{{end}}
+        <form method="post" action="/login">
+          <input type="hidden" name="csrf" value="{{.CSRF}}">
+          <label for="operator-password" data-i18n>Operator password</label>
+          <input id="operator-password" type="password" name="password" autocomplete="current-password" required>
+          <button type="submit" data-i18n>Sign in</button>
+        </form>
+      </section>
+    </div>
+  </main>
+</body>
+</html>

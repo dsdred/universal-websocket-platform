@@ -1,5 +1,7 @@
 # Текущее состояние
 
+[TASK-161](../docs/tasks/TASK-161-OPERATOR-SECURITY.md) добавляет вход единственного оператора, CLI настройки, SQLite v2 и защиту Dashboard, Studio и Control API. Публичный GET /health показывает доступность Control Service. Сессии отзываются при перезапуске.
+
 [TASK-160](../docs/tasks/TASK-160-PERSISTENT-CONFIGURATION-STORAGE.md) в отдельном worktree подключает SQLite для Workspace, Configuration и ConfigurationVersion. Штатный запуск требует `UWP_STORAGE_PATH` и ранее инициализированный локальный файл. Точная Published-версия доступна через Persistent Source. Статус проверок указан в записи задачи.
 
 Опубликованная через [PR #172](https://github.com/dsdred/universal-websocket-platform/pull/172) [TASK-159](../docs/tasks/TASK-159-EDIT-CONFIGURATION-METADATA.md) позволяет
@@ -174,7 +176,7 @@ Terminal `Consumed(P10) / NoneTerminal / Unissued`. Historical task record со�
 В исходном срезе TASK-127 встроенный GET-only `/dashboard` показывает фактическую доступность Control Service,
 Workspace -> Configuration -> Versions, state, listener host/port и available updatedAt.
 Общая responsive Slate Blue оболочка сохраняет Studio `/` и create/publish flow.
-Только trusted localhost/same-origin; сервис остаётся unauthenticated. Manual Refresh
+На момент этого этапа поддерживался trusted localhost/same-origin. Текущая граница доступа определена в ADR-0007. Manual Refresh
 без polling/probes; loading/empty/offline/error/unsupported states. Unsafe uint64 IDs
 отклоняются до вывода и дальнейших запросов; raw JSON и secret references скрыты.
 Время получения данных в браузере отделено от resource updatedAt. `/health` подтверждает

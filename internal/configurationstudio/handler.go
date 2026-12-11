@@ -11,6 +11,8 @@ import (
 const contentSecurityPolicy = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
 
 var (
+	//go:embed assets/operator.js
+	operatorJS []byte
 	//go:embed assets/index.html
 	indexHTML []byte
 
@@ -58,6 +60,7 @@ var (
 func RegisterRoutes(router chi.Router) {
 	router.Get("/", serveAsset("text/html; charset=utf-8", indexHTML))
 	router.Get("/dashboard", serveAsset("text/html; charset=utf-8", dashboardHTML))
+	router.Get("/configuration-studio/operator.js", serveAsset("text/javascript; charset=utf-8", operatorJS))
 	router.Get("/configuration-studio/control-language.js", serveAsset("text/javascript; charset=utf-8", controlLanguageJS))
 	router.Get("/configuration-studio/control-navigation.js", serveAsset("text/javascript; charset=utf-8", controlNavigationJS))
 	router.Get("/configuration-studio/control-theme.js", serveAsset("text/javascript; charset=utf-8", controlThemeJS))

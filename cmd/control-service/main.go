@@ -16,6 +16,7 @@ import (
 	"github.com/dsdred/universal-websocket-platform/internal/config"
 	"github.com/dsdred/universal-websocket-platform/internal/configurationstore"
 	"github.com/dsdred/universal-websocket-platform/internal/configurationstudio"
+	"github.com/dsdred/universal-websocket-platform/internal/operatorsecurity"
 
 	httpserver "github.com/dsdred/universal-websocket-platform/internal/http"
 	applog "github.com/dsdred/universal-websocket-platform/internal/log"
@@ -49,8 +50,9 @@ func run(args []string) (exitCode int) {
 		logger.Info("configuration storage initialized")
 		return 0
 	}
-	if len(args) != 0 {
-		logger.Error("usage: control-service [--init-storage]")
+	admin := len(args) == 2 && args[0] == "operator" && (args[1] == "init" || args[1] == "reset-password")
+	if len(args) != 0 && !admin {
+		logger.Error("usage: control-service [--init-storage | operator init | operator reset-password]")
 		return 1
 	}
 	store, err := configurationstore.Open(context.Background(), path)
@@ -64,7 +66,39 @@ func run(args []string) (exitCode int) {
 			exitCode = 1
 		}
 	}()
+	if admin {
+		if err := administerOperator(store, args[1] == "reset-password", logger); err != nil {
+			logger.Error("operator administration failed", slog.String("error", err.Error()))
+			return 1
+		}
+		return 0
+	}
+	verifier, err := store.OperatorVerifier(context.Background())
+	if err != nil {
+		if errors.Is(err, configurationstore.ErrOperatorUninitialized) {
+			logger.Error(err.Error())
+		} else {
+			logger.Error("could not read operator configuration")
+		}
+		return 1
+	}
+	origin, configured := os.LookupEnv("UWP_OPERATOR_ORIGIN")
+	if configured && origin == "" {
+		logger.Error("UWP_OPERATOR_ORIGIN is set but empty")
+		return 1
+	}
+	profile, err := operatorsecurity.NewProfile(address, origin)
+	if err != nil {
+		logger.Error("invalid operator network configuration", slog.String("error", err.Error()))
+		return 1
+	}
+	gate, err := operatorsecurity.New(profile, verifier, logger)
+	if err != nil {
+		logger.Error("operator verifier is invalid; recover with operator reset-password")
+		return 1
+	}
 	server := httpserver.New(address, configurationstudio.RegisterRoutes, store.RegisterRoutes)
+	server.Handler = gate.Protect(server.Handler)
 	logLevel := strings.ToLower(cfg.Log.Level.String())
 
 	logger.Info(

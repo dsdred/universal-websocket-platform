@@ -139,7 +139,7 @@ func TestDashboardMetadataBoundaries(t *testing.T) {
 		`href="/"`, `href="/dashboard#workspaces"`, `href="/dashboard#configurations"`,
 		`href="/configuration-studio/control.css"`, `src="/configuration-studio/dashboard.js"`,
 		"Published does not mean Running.", "No HTTP GET API", "Unavailable", "Refresh",
-		"Unauthenticated Control Service", `aria-live="polite"`,
+		"Protected Control Service", `aria-live="polite"`,
 	} {
 		if !strings.Contains(html, required) {
 			t.Errorf("Dashboard is missing required boundary/navigation %q", required)

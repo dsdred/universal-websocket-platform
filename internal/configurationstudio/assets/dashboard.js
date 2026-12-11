@@ -1,6 +1,7 @@
 "use strict";
 (() => {
   const { message, show } = ControlLanguage;
+  const controlRequest = typeof UWPOperator === "undefined" ? fetch : UWPOperator.send;
   const $ = (id) => document.getElementById(id);
   const workspace = $("workspace"), configuration = $("configuration"), versionFilter = $("version-filter");
   const base = "/api/v1/workspaces";
@@ -103,7 +104,7 @@
     session.controller = controller;
     const timer = setTimeout(() => controller.abort(), 15000);
     try {
-      const result = await fetch(session.path, {
+      const result = await controlRequest(session.path, {
         mode: "same-origin", credentials: "same-origin", cache: "no-store",
         redirect: "error", ...options, signal: controller.signal,
       });
@@ -332,7 +333,7 @@
   async function get(path, signal) {
     let response;
     try {
-      response = await fetch(path, { method: "GET", mode: "same-origin", credentials: "same-origin", cache: "no-store", redirect: "error", signal });
+      response = await controlRequest(path, { method: "GET", mode: "same-origin", credentials: "same-origin", cache: "no-store", redirect: "error", signal });
     } catch (error) {
       if (signal.aborted) throw error;
       throw new ViewError("Offline / unreachable. Check the local Control Service and use Refresh.");
@@ -529,6 +530,12 @@
     } finally {
       focusTracking.abort();
     }
+  });
+  if (typeof UWPOperator !== "undefined") UWPOperator.onResume(async () => {
+    if (!editSession) return run("all");
+    editSession.check = true;
+    renderEditor(editSession);
+    await readMetadata(editSession);
   });
   run("all");
 })();

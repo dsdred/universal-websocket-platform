@@ -4,12 +4,20 @@ import (
 	"bytes"
 	"context"
 
+	"encoding/json"
+	"github.com/dsdred/universal-websocket-platform/internal/configurationstore"
+	"github.com/dsdred/universal-websocket-platform/internal/operatorsecurity"
 	"io"
 	"net"
 	"net/http"
+	"net/http/cookiejar"
+	"net/http/httptest"
+	"net/http/httputil"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
 	"testing"
@@ -36,7 +44,8 @@ func TestControlServiceBinaryRestart(t *testing.T) {
 	address := port.Addr().String()
 	port.Close()
 	database := filepath.Join(dir, "configuration.sqlite")
-	env := append(os.Environ(), "UWP_STORAGE_PATH="+database, "UWP_HTTP_HOST=127.0.0.1", "UWP_HTTP_PORT="+strings.Split(address, ":")[1])
+	origin := "http://" + address
+	env := append(os.Environ(), "UWP_OPERATOR_ORIGIN="+origin, "UWP_STORAGE_PATH="+database, "UWP_HTTP_HOST=127.0.0.1", "UWP_HTTP_PORT="+strings.Split(address, ":")[1])
 	capture := func(args ...string) ([]byte, error) {
 		cmd := exec.CommandContext(ctx, binary, args...)
 		cmd.Env = env
@@ -49,14 +58,42 @@ func TestControlServiceBinaryRestart(t *testing.T) {
 		t.Fatalf("initialize: %v\n%s", err, output)
 	}
 
-	client := &http.Client{Timeout: 2 * time.Second}
+	if output, err := capture(); err == nil || !strings.Contains(string(output), "operator init") {
+		t.Fatalf("uninitialized operator start: %v %s", err, output)
+	}
+	if output, err := capture("operator", "init"); err == nil || !strings.Contains(string(output), "interactive terminal") {
+		t.Fatalf("operator init accepted non-terminal: %v %s", err, output)
+	}
+	store, err := configurationstore.Open(ctx, database)
+	if err != nil {
+		t.Fatal(err)
+	}
+	password := "restart fixture operator passphrase"
+	verifier, err := operatorsecurity.HashPassword([]byte(password))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.ConfigureOperator(ctx, verifier, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	jar, err := cookiejar.New(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := &http.Client{Timeout: 2 * time.Second, Jar: jar, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	var csrf string
 	request := func(method, path, data string, status int) (string, http.Header) {
 		t.Helper()
-		req, err := http.NewRequestWithContext(ctx, method, "http://"+address+path, strings.NewReader(data))
+		req, err := http.NewRequestWithContext(ctx, method, origin+path, strings.NewReader(data))
 		if err != nil {
 			t.Fatal(err)
 		}
 		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Origin", origin)
+		req.Header.Set("X-UWP-CSRF", csrf)
 		res, err := client.Do(req)
 		if err != nil {
 			t.Fatal(err)
@@ -70,6 +107,46 @@ func TestControlServiceBinaryRestart(t *testing.T) {
 			t.Fatalf("%s %s: got HTTP %d: %s", method, path, res.StatusCode, body)
 		}
 		return string(body), res.Header
+	}
+	login := func() {
+		t.Helper()
+		form, _ := request("GET", "/login", "", 200)
+		found := regexp.MustCompile("name=\"csrf\" value=\"([A-Za-z0-9_-]+)\"").FindStringSubmatch(form)
+		if len(found) != 2 {
+			t.Fatal("missing pre-login challenge")
+		}
+		fields := url.Values{"password": {password}, "csrf": {found[1]}}
+		req, err := http.NewRequestWithContext(ctx, "POST", origin+"/login", strings.NewReader(fields.Encode()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		req.Header.Set("Origin", origin)
+		response, err := client.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		response.Body.Close()
+		if response.StatusCode != 303 {
+			t.Fatalf("operator login: %d", response.StatusCode)
+		}
+		if strings.HasPrefix(origin, "https://") {
+			foundSecure := false
+			for _, cookie := range response.Cookies() {
+				if cookie.Name == "__Host-uwp-operator" && cookie.Secure && cookie.HttpOnly && cookie.Path == "/" && cookie.Domain == "" && cookie.SameSite == http.SameSiteStrictMode {
+					foundSecure = true
+				}
+			}
+			if !foundSecure {
+				t.Fatal("proxied login omitted security cookie attributes")
+			}
+		}
+		data, _ := request("GET", "/api/v1/operator/session", "", 200)
+		var session struct{ CSRF string }
+		if err := json.Unmarshal([]byte(data), &session); err != nil || session.CSRF == "" {
+			t.Fatalf("session response: %v", err)
+		}
+		csrf = session.CSRF
 	}
 	start := func() (*exec.Cmd, *bytes.Buffer, <-chan error) {
 		t.Helper()
@@ -98,7 +175,7 @@ func TestControlServiceBinaryRestart(t *testing.T) {
 				<-stopped
 				t.Fatalf("Control Service health timeout: %s", out)
 			case <-probe.C:
-				response, err := client.Get("http://" + address + "/health")
+				response, err := client.Get(origin + "/health")
 				if err != nil {
 					continue
 				}
@@ -127,6 +204,8 @@ func TestControlServiceBinaryRestart(t *testing.T) {
 	const workspaces = "/api/v1/workspaces"
 	const configuration = workspaces + "/1/configurations/1"
 	const versions = configuration + "/versions"
+	request("GET", workspaces, "", 401)
+	login()
 	request("POST", workspaces, `{"name":"Restart workspace"}`, 201)
 	request("POST", workspaces+"/1/configurations", `{"name":"Restart configuration"}`, 201)
 	request("POST", versions, "", 201)
@@ -141,6 +220,8 @@ func TestControlServiceBinaryRestart(t *testing.T) {
 	stop(cmd, out, stopped)
 
 	cmd, out, stopped = start()
+	request("GET", workspaces, "", 401)
+	login()
 	second, reopenedHeaders := request("GET", configuration, "", 200)
 	reopenedHistory, _ := request("GET", versions, "", 200)
 	if first != second || history != reopenedHistory {
@@ -155,5 +236,24 @@ func TestControlServiceBinaryRestart(t *testing.T) {
 	}
 	request("GET", "/", "", 200)
 	request("GET", "/dashboard", "", 200)
+	request("POST", "/logout", "", 204)
+	request("GET", workspaces, "", 401)
+	stop(cmd, out, stopped)
+
+	upstream, err := url.Parse("http://" + address)
+	if err != nil {
+		t.Fatal(err)
+	}
+	proxy := httptest.NewTLSServer(httputil.NewSingleHostReverseProxy(upstream))
+	defer proxy.Close()
+	origin = proxy.URL
+	env = append(env, "UWP_OPERATOR_ORIGIN="+origin)
+	client.Transport = proxy.Client().Transport
+	cmd, out, stopped = start()
+	request("GET", workspaces, "", 401)
+	login()
+	request("GET", configuration, "", 200)
+	request("POST", "/logout", "", 204)
+	request("GET", configuration, "", 401)
 	stop(cmd, out, stopped)
 }
