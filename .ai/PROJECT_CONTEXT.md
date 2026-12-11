@@ -8,7 +8,7 @@
 
 ## Текущее состояние
 
-Текущая локальная задача — [TASK-159](../docs/tasks/TASK-159-EDIT-CONFIGURATION-METADATA.md), редактирование имени и описания Configuration из Dashboard.
+Текущая задача — [TASK-160](../docs/tasks/TASK-160-PERSISTENT-CONFIGURATION-STORAGE.md), долговечное хранилище Control Service на SQLite. TASK-159 опубликована через [PR #172](https://github.com/dsdred/universal-websocket-platform/pull/172), merge `4dc9116067e6d2a631296d4a137a3f18ee4364e1`.
 
 [TASK-158](../docs/tasks/TASK-158-DASHBOARD-VERSION-HISTORY.md) опубликована через PR #171, merge `5ec818e49a1889d564c6f02f23147164d09514f0`.
 
@@ -134,7 +134,7 @@ branding resources используют MIME/CSP/nosniff и `Cache-Control: no-c
 `f37e523eab143ad9cec5c1281aae716d89438f5e`, source/merge tree
 `828917196a0134914d19982b1275a02e144dee4b`; P10 и P10R-127-001 PASS.
 Terminal `Consumed(P10) / NoneTerminal / Unissued`. Historical task record сохранён.
-Встроенный GET-only `/dashboard` показывает фактическую доступность Control Service,
+В исходном срезе TASK-127 встроенный GET-only `/dashboard` показывает фактическую доступность Control Service,
 Workspace -> Configuration -> Versions, state, listener host/port и available updatedAt.
 Общая responsive Slate Blue оболочка сохраняет Studio `/` и create/publish flow.
 Только trusted localhost/same-origin; сервис остаётся unauthenticated. Manual Refresh

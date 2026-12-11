@@ -16,25 +16,36 @@ production deployment guide.
 
 ## Start the Control Service
 
-From the repository root, in PowerShell:
+Use an absolute path on a local disk. Initialize once for a new database. On
+later starts, use the same path and run the final command only. The setup
+keeps the database outside the source checkout. On Linux, the operator must choose a local filesystem. Network and FUSE mounts are outside the supported profile, including mounts the service cannot identify.
 
 ```powershell
-$env:UWP_HTTP_HOST="127.0.0.1"
-$env:UWP_HTTP_PORT="18085"
+$storageDirectory = Join-Path $env:LOCALAPPDATA "UWP"
+New-Item -ItemType Directory -Force $storageDirectory | Out-Null
+$env:UWP_STORAGE_PATH = Join-Path $storageDirectory "configuration.sqlite"
+$env:UWP_HTTP_HOST = "127.0.0.1"
+$env:UWP_HTTP_PORT = "18085"
+go run ./cmd/control-service --init-storage
 go run ./cmd/control-service
 ```
 
-Or in a POSIX shell:
+On Linux:
 
 ```sh
-UWP_HTTP_HOST=127.0.0.1 UWP_HTTP_PORT=18085 go run ./cmd/control-service
+mkdir -p "$HOME/.local/share/uwp"
+export UWP_STORAGE_PATH="$HOME/.local/share/uwp/configuration.sqlite"
+export UWP_HTTP_HOST=127.0.0.1 UWP_HTTP_PORT=18085
+go run ./cmd/control-service --init-storage
+go run ./cmd/control-service
 ```
 
-Keep the process running while using the UI; stop it with `Ctrl+C`. Without
-environment overrides, the service defaults to `127.0.0.1:8080`. If the port is
-already in use, choose another `UWP_HTTP_PORT` and use it in the URLs below.
-The startup log reports the actual address. These variables configure the
-Control Service HTTP address, not a Runtime WebSocket listener.
+Stop the service with `Ctrl+C`. The default HTTP address is
+`127.0.0.1:8080`. Choose another `UWP_HTTP_PORT` if needed and use it in
+the URLs below. One process owns the database file. Normal startup requires
+an initialized compatible file. Check startup diagnostics for a missing,
+locked, unreadable, or incompatible database. Use the same path after
+restart to continue with the same configuration history.
 
 These addresses point to your own computer. Dashboard and Configuration Studio
 are available only after you start UWP locally as described above.
@@ -45,7 +56,7 @@ are available only after you start UWP locally as described above.
 | [Configuration Studio](http://127.0.0.1:18085/) (`/`) | Create/publish or Draft in an existing Configuration |
 | [Health](http://127.0.0.1:18085/health) (`/health`) | Control Service availability only |
 
-A fresh service has no Workspaces. Empty lists are expected, not a failure.
+A newly initialized database has no Workspaces. An existing database retains its Workspaces after restart.
 
 Use the language button in either page header to switch between EN and RU.
 The button shows the current language. English is the default, and both pages
@@ -224,8 +235,8 @@ branding comes from the accepted asset set; these are not mockups.
 - **Published != Running.** Neither Studio nor Dashboard starts or manages Runtime.
 - **`/health` covers Control Service only.** It does not confirm Runtime status,
   WebSocket reachability, connection counts or uptime.
-- **Control Service data is in memory.** Workspaces, Configurations and Versions
-  are lost when the service restarts; this flow does not provide persistence.
+- **Storage.** Keep the same database path across restarts. Restart invalidates
+  previously issued metadata ETags. Refresh before resubmitting an old edit.
 - **Runtime, Connections and Diagnostics have no connected HTTP GET API.**
   Dashboard displays them as unavailable, not zero or healthy.
 - **Trusted local environment only.** Control Service has no authentication;

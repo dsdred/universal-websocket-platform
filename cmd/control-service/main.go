@@ -14,21 +14,20 @@ import (
 	"time"
 
 	"github.com/dsdred/universal-websocket-platform/internal/config"
-	"github.com/dsdred/universal-websocket-platform/internal/configuration"
+	"github.com/dsdred/universal-websocket-platform/internal/configurationstore"
 	"github.com/dsdred/universal-websocket-platform/internal/configurationstudio"
-	"github.com/dsdred/universal-websocket-platform/internal/configurationversion"
+
 	httpserver "github.com/dsdred/universal-websocket-platform/internal/http"
 	applog "github.com/dsdred/universal-websocket-platform/internal/log"
-	"github.com/dsdred/universal-websocket-platform/internal/workspace"
 )
 
 const shutdownTimeout = 10 * time.Second
 
 func main() {
-	os.Exit(run())
+	os.Exit(run(os.Args[1:]))
 }
 
-func run() int {
+func run(args []string) (exitCode int) {
 	cfg, err := config.Load()
 	if err != nil {
 		applog.New(os.Stdout, slog.LevelInfo).Error("invalid configuration", slog.String("error", err.Error()))
@@ -37,22 +36,35 @@ func run() int {
 
 	logger := applog.New(os.Stdout, cfg.Log.Level)
 	address := net.JoinHostPort(cfg.HTTP.Host, strconv.Itoa(cfg.HTTP.Port))
-	workspaceRepository := workspace.NewMemoryWorkspaceRepository()
-	configurationRepository := configuration.NewMemoryConfigurationRepository()
-	configurationVersionRepository := configurationversion.NewMemoryConfigurationVersionRepository()
-	workspaceService := workspace.NewWorkspaceService(workspaceRepository, configurationRepository, time.Now)
-	workspaceHandler := workspace.NewHandler(workspaceService)
-	configurationService := configuration.NewService(configurationRepository, workspaceRepository, time.Now)
-	configurationHandler := configuration.NewHandler(configurationService)
-	configurationVersionService := configurationversion.NewService(configurationVersionRepository, configurationRepository, time.Now)
-	configurationVersionHandler := configurationversion.NewHandler(configurationVersionService)
-	server := httpserver.New(
-		address,
-		configurationstudio.RegisterRoutes,
-		workspaceHandler.RegisterRoutes,
-		configurationHandler.RegisterRoutes,
-		configurationVersionHandler.RegisterRoutes,
-	)
+	path, err := config.StoragePath()
+	if err != nil {
+		logger.Error("invalid storage configuration", slog.String("error", err.Error()))
+		return 1
+	}
+	if len(args) == 1 && args[0] == "--init-storage" {
+		if err := configurationstore.Initialize(context.Background(), path); err != nil {
+			logger.Error("could not initialize configuration storage", slog.String("error", err.Error()))
+			return 1
+		}
+		logger.Info("configuration storage initialized")
+		return 0
+	}
+	if len(args) != 0 {
+		logger.Error("usage: control-service [--init-storage]")
+		return 1
+	}
+	store, err := configurationstore.Open(context.Background(), path)
+	if err != nil {
+		logger.Error("could not open configuration storage", slog.String("error", err.Error()))
+		return 1
+	}
+	defer func() {
+		if err := store.Close(); err != nil {
+			logger.Error("could not close configuration storage", slog.String("error", err.Error()))
+			exitCode = 1
+		}
+	}()
+	server := httpserver.New(address, configurationstudio.RegisterRoutes, store.RegisterRoutes)
 	logLevel := strings.ToLower(cfg.Log.Level.String())
 
 	logger.Info(
@@ -87,6 +99,7 @@ func run() int {
 
 	if err := server.Shutdown(shutdownContext); err != nil {
 		logger.Error("graceful shutdown failed", slog.String("error", err.Error()))
+		_ = server.Close()
 		return 1
 	}
 

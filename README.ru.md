@@ -14,7 +14,7 @@ Universal WebSocket Platform — open-source платформа для созд�
 
 Проект находится на инженерной вехе **Beta — Complete the Single-Node
 Runtime** и не готов к production-эксплуатации. Репозиторий содержит Control
-Service, in-memory доменные API и собранную в production single-node Runtime
+Service, долговечное хранилище конфигураций и собранную в production single-node Runtime
 vertical с Authentication до Upgrade, детерминированной маршрутизацией,
 транзакционной передачей Session и Manager-aware shutdown.
 
@@ -22,9 +22,8 @@ vertical с Authentication до Upgrade, детерминированной ма
 в корне Control Service. Это UI только для trusted local development и одного
 сценария поверх существующих API: создать Workspace, Configuration и Draft,
 задать Listener host/port, опубликовать и увидеть возвращённые state/version и
-предварительный WebSocket URL. `Published` не означает `Running`; данные
-остаются in-memory и теряются после restart; URL не является проверкой
-reachability. Studio не является production Admin UI и не запускает Runtime и
+предварительный WebSocket URL. `Published` описывает сохранённую версию. Предварительный URL
+не проверяет доступность WebSocket listener. Studio не является production Admin UI и не запускает Runtime и
 не управляет им.
 
 Встроенный **UWP Control Dashboard** на `/dashboard` добавляет общую со Studio
@@ -39,25 +38,20 @@ Unauthenticated сервис предназначен только для truste
 В Dashboard можно изменить имя и описание Configuration с сохранением истории версий.
 Endpoint `/health` подтверждает только доступность Control Service, не Runtime status.
 
-Локальный запуск с Go, без npm и frontend build:
-
-```powershell
-$env:UWP_HTTP_HOST="127.0.0.1"
-$env:UWP_HTTP_PORT="18085"
-go run ./cmd/control-service
-```
+Следуйте [инструкции быстрого старта](docs/ru/quick-start.md), чтобы
+инициализировать и открыть файл SQLite через `UWP_STORAGE_PATH`.
 
 Откройте [Dashboard](http://127.0.0.1:18085/dashboard) или
 [Configuration Studio](http://127.0.0.1:18085/). Без environment overrides
-адрес по умолчанию — `127.0.0.1:8080`. После запуска списки пусты; создайте и
+адрес по умолчанию — `127.0.0.1:8080`. После первого запуска с новой базой списки пусты; создайте и
 опубликуйте конфигурацию в Studio, вернитесь в Dashboard и выберите её Workspace
-и Configuration. После перезапуска сервиса данные исчезают.
+и Configuration. После перезапуска с тем же файлом конфигурация и её история сохраняются.
 
 Configuration Loader, Snapshot Builder, Runtime Bootstrap и Launcher,
 Lifecycle Owner, management routing, operational identity, command
 idempotency и orchestration prerequisites также существуют изолированно. Они
 не подключены к пути управления Runtime из Control Service: Production
-Activation, реализации external persistence, recovery и reporting,
+Activation, долговечное состояние Runtime, recovery и reporting,
 Control Service Runtime API отсутствуют. Runtime vertical поддерживает одну
 startup-loaded TLS certificate/key pair и configured Session timeouts;
 certificate rotation/reload и mTLS не реализованы.

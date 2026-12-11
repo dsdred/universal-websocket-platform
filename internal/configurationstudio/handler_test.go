@@ -116,8 +116,8 @@ func TestAssetsAreSelfContainedAndShowRequiredNotices(t *testing.T) {
 		`src="/configuration-studio/studio.js"`,
 		"trusted local development environment",
 		"Published does not mean Running.",
-		"Control Service data is stored only in memory",
-		"is lost after the Control Service restarts.",
+		"Control Service stores configuration data in SQLite",
+		"and keeps it when the same database is reopened.",
 		"Any WebSocket URL shown here is preliminary.",
 	} {
 		if !strings.Contains(html, required) {

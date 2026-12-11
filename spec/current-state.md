@@ -1,6 +1,8 @@
 # Текущее состояние
 
-Локальная [TASK-159](../docs/tasks/TASK-159-EDIT-CONFIGURATION-METADATA.md) позволяет
+[TASK-160](../docs/tasks/TASK-160-PERSISTENT-CONFIGURATION-STORAGE.md) в отдельном worktree подключает SQLite для Workspace, Configuration и ConfigurationVersion. Штатный запуск требует `UWP_STORAGE_PATH` и ранее инициализированный локальный файл. Точная Published-версия доступна через Persistent Source. Статус проверок указан в записи задачи.
+
+Опубликованная через [PR #172](https://github.com/dsdred/universal-websocket-platform/pull/172) [TASK-159](../docs/tasks/TASK-159-EDIT-CONFIGURATION-METADATA.md) позволяет
 изменить имя и описание выбранной Configuration в Dashboard. GET ресурса выдаёт
 ETag. Dashboard использует условный PUT с If-Match, чтобы не затереть параллельную
 правку. Устаревший токен возвращает HTTP 412, безусловный PUT совместим с прежним
@@ -169,7 +171,7 @@ branding resources используют MIME/CSP/nosniff и `Cache-Control: no-c
 `f37e523eab143ad9cec5c1281aae716d89438f5e`, source/merge tree
 `828917196a0134914d19982b1275a02e144dee4b`; P10 и P10R-127-001 PASS.
 Terminal `Consumed(P10) / NoneTerminal / Unissued`. Historical task record сохранён.
-Встроенный GET-only `/dashboard` показывает фактическую доступность Control Service,
+В исходном срезе TASK-127 встроенный GET-only `/dashboard` показывает фактическую доступность Control Service,
 Workspace -> Configuration -> Versions, state, listener host/port и available updatedAt.
 Общая responsive Slate Blue оболочка сохраняет Studio `/` и create/publish flow.
 Только trusted localhost/same-origin; сервис остаётся unauthenticated. Manual Refresh
@@ -1592,7 +1594,7 @@ Activation отсутствуют.
   версии и предварительный `ws://<host>:<port>/ws`; IPv6 literal заключён в
   brackets, WebSocket connection/probe не выполняется
 - Studio постоянно сообщает, что `Published` не означает `Running`, данные
-  in-memory теряются после restart, а URL предварительный; UI предназначен
+  сохраняются при перезапуске с тем же файлом SQLite, а URL предварительный; UI предназначен
   только для trusted local/dev и наследует unauthenticated listener Control
   Service
 - Configuration адреса и уровня журнала через `UWP_HTTP_HOST`, `UWP_HTTP_PORT` и `UWP_LOG_LEVEL`

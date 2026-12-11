@@ -1,6 +1,7 @@
 package workspace
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -10,9 +11,17 @@ import (
 	"github.com/go-chi/chi/v5"
 )
 
+type workspaceOperations interface {
+	Create(input CreateWorkspace) (Workspace, error)
+	Get(id uint64) (Workspace, error)
+	List() ([]Workspace, error)
+	Update(id uint64, input UpdateWorkspace) (Workspace, error)
+	Delete(ctx context.Context, id uint64) error
+}
+
 // Handler exposes Workspace operations over HTTP.
 type Handler struct {
-	service *WorkspaceService
+	service workspaceOperations
 }
 
 type workspaceRequest struct {
@@ -30,7 +39,7 @@ type errorBody struct {
 }
 
 // NewHandler creates a Workspace HTTP handler.
-func NewHandler(service *WorkspaceService) *Handler {
+func NewHandler(service workspaceOperations) *Handler {
 	return &Handler{service: service}
 }
 

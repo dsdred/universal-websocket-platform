@@ -1,6 +1,7 @@
 package configuration
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"strconv"
@@ -11,9 +12,17 @@ import (
 	httpapi "github.com/dsdred/universal-websocket-platform/internal/http"
 )
 
+type configurationOperations interface {
+	Create(ctx context.Context, workspaceID uint64, input CreateConfiguration) (Configuration, error)
+	GetWithETag(ctx context.Context, workspaceID, configurationID uint64) (Configuration, string, error)
+	List(ctx context.Context, workspaceID uint64) ([]Configuration, error)
+	UpdateWithIfMatch(ctx context.Context, workspaceID, configurationID uint64, input UpdateConfiguration, ifMatch []string) (Configuration, error)
+	Delete(ctx context.Context, workspaceID, configurationID uint64) error
+}
+
 // Handler exposes Configuration operations over HTTP.
 type Handler struct {
-	service *Service
+	service configurationOperations
 }
 
 type configurationRequest struct {
@@ -22,7 +31,7 @@ type configurationRequest struct {
 }
 
 // NewHandler creates a Configuration HTTP handler.
-func NewHandler(service *Service) *Handler {
+func NewHandler(service configurationOperations) *Handler {
 	return &Handler{service: service}
 }
 

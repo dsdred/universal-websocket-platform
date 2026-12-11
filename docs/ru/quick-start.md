@@ -16,25 +16,36 @@
 
 ## Запуск Control Service
 
-Из корня репозитория в PowerShell:
+Используйте абсолютный путь на локальном диске. Инициализируйте новую базу
+один раз. При следующих запусках укажите тот же путь и выполните только
+последнюю команду. В примерах файл хранится за пределами исходного checkout. На Linux локальную файловую систему выбирает оператор. Сетевые и FUSE-монты за пределами поддерживаемого профиля, включая те, которые сервис не может распознать.
 
 ```powershell
-$env:UWP_HTTP_HOST="127.0.0.1"
-$env:UWP_HTTP_PORT="18085"
+$storageDirectory = Join-Path $env:LOCALAPPDATA "UWP"
+New-Item -ItemType Directory -Force $storageDirectory | Out-Null
+$env:UWP_STORAGE_PATH = Join-Path $storageDirectory "configuration.sqlite"
+$env:UWP_HTTP_HOST = "127.0.0.1"
+$env:UWP_HTTP_PORT = "18085"
+go run ./cmd/control-service --init-storage
 go run ./cmd/control-service
 ```
 
-Или в POSIX shell:
+На Linux:
 
 ```sh
-UWP_HTTP_HOST=127.0.0.1 UWP_HTTP_PORT=18085 go run ./cmd/control-service
+mkdir -p "$HOME/.local/share/uwp"
+export UWP_STORAGE_PATH="$HOME/.local/share/uwp/configuration.sqlite"
+export UWP_HTTP_HOST=127.0.0.1 UWP_HTTP_PORT=18085
+go run ./cmd/control-service --init-storage
+go run ./cmd/control-service
 ```
 
-Оставьте процесс работать во время использования UI; остановка — `Ctrl+C`.
-Без environment overrides адрес по умолчанию — `127.0.0.1:8080`. Если port занят,
-выберите другой `UWP_HTTP_PORT` и используйте его в URL ниже. Startup log
-показывает фактический адрес. Эти переменные задают HTTP address Control Service,
-а не WebSocket listener Runtime.
+Остановите сервис через `Ctrl+C`. HTTP-адрес по умолчанию —
+`127.0.0.1:8080`. Если порт занят, выберите другой `UWP_HTTP_PORT` и
+используйте его в URL ниже. Файлом базы владеет один процесс. Для штатного
+запуска нужен инициализированный совместимый файл. Отсутствующий,
+заблокированный, недоступный или несовместимый файл диагностируется на старте.
+После restart укажите прежний путь, чтобы продолжить работу с той же историей.
 
 Эти адреса ведут на ваш компьютер. Dashboard и Configuration Studio доступны
 только после локального запуска UWP по инструкции выше.
@@ -45,7 +56,7 @@ UWP_HTTP_HOST=127.0.0.1 UWP_HTTP_PORT=18085 go run ./cmd/control-service
 | [Configuration Studio](http://127.0.0.1:18085/) (`/`) | Существующий create/publish flow |
 | [Health](http://127.0.0.1:18085/health) (`/health`) | Только доступность Control Service |
 
-После нового запуска Workspaces отсутствуют. Пустые списки ожидаемы и не являются ошибкой.
+Новая база пуста. При открытии существующей базы Workspaces доступны после перезапуска.
 
 Кнопка языка в шапке каждой страницы переключает EN и RU и
 показывает текущий язык. По умолчанию используется английский. Обе страницы
@@ -228,8 +239,8 @@ Configuration или Draft. Сохранение адреса существую
 - **Published != Running.** Ни Studio, ни Dashboard не запускают Runtime и не управляют им.
 - **`/health` относится только к Control Service.** Он не подтверждает Runtime status,
   WebSocket reachability, connection counts или uptime.
-- **Данные Control Service in-memory.** Workspaces, Configurations и Versions
-  теряются после restart; этот flow не обеспечивает persistence.
+- **Хранилище.** Используйте тот же путь после перезапуска. Restart
+  инвалидирует прежние ETag метаданных. Перед повтором старой правки выполните Refresh.
 - **Runtime, Connections и Diagnostics не имеют подключённого HTTP GET API.**
   Dashboard показывает unavailable, а не нулевые показатели или healthy.
 - **Только trusted local environment.** Control Service не имеет authentication;

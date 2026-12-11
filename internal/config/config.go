@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 )
@@ -82,4 +83,13 @@ func parseLogLevel(value string) (slog.Level, error) {
 	default:
 		return 0, fmt.Errorf("UWP_LOG_LEVEL must be one of debug, info, warn, error, got %q", value)
 	}
+}
+
+// StoragePath returns the required absolute path for the persistent Control Service.
+func StoragePath() (string, error) {
+	path := os.Getenv("UWP_STORAGE_PATH")
+	if !filepath.IsAbs(path) {
+		return "", fmt.Errorf("UWP_STORAGE_PATH must name an absolute local database path")
+	}
+	return path, nil
 }

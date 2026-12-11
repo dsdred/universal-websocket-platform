@@ -29,7 +29,7 @@ Universal WebSocket Platform — open-source платформа для созд�
 
 - TASK-135 расширяет local/dev Studio выбором существующих Workspace/Configuration и созданием только Draft в существующей Configuration. Новая Configuration в существующем Workspace сохраняет listener/publish flow. Existing API и in-memory/trusted-local границы сохранены; Runtime не подключается. Exact verification/review — в task record.
 
-- Workspace, Configuration и ConfigurationVersion имеют in-memory API Control Service.
+- Control Service хранит Workspace, Configuration и ConfigurationVersion в локальной базе SQLite.
 - ConfigurationVersion поддерживает lifecycle create, publish и archive.
 - Metadata Listener, TLS, timeout и Authentication представлены в Configuration DSL.
 - Metadata Authentication включает настройки API Key, JWT и Basic; validation выделена в отдельный компонент.
