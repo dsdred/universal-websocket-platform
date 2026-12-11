@@ -63,23 +63,11 @@ func (s *Service) Create(ctx context.Context, workspaceID, configurationID uint6
 	s.lifecycleMu.Lock()
 	defer s.lifecycleMu.Unlock()
 
-	versions, err := s.repository.ListByConfiguration(configurationID)
-	if err != nil {
-		return ConfigurationVersion{}, err
-	}
-
-	var nextNumber uint32 = 1
-	for _, version := range versions {
-		if version.Number >= nextNumber {
-			nextNumber = version.Number + 1
-		}
-	}
-
 	now := s.now().UTC()
 	return s.repository.Create(ConfigurationVersion{
 		ConfigurationID: configurationID,
-		Number:          nextNumber,
-		State:           Draft,
+
+		State: Draft,
 		Listener: ListenerSettings{
 			Host: defaultListenerHost,
 			Port: defaultListenerPort,

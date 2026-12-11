@@ -1,6 +1,7 @@
 package configurationversion
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"strconv"
@@ -10,9 +11,21 @@ import (
 	httpapi "github.com/dsdred/universal-websocket-platform/internal/http"
 )
 
+type versionOperations interface {
+	Create(ctx context.Context, workspaceID, configurationID uint64) (ConfigurationVersion, error)
+	UpdateRouting(ctx context.Context, workspaceID, configurationID, versionID uint64, settings *RoutingSettings) (ConfigurationVersion, error)
+	UpdateAuthentication(ctx context.Context, workspaceID, configurationID, versionID uint64, settings AuthenticationSettings) (ConfigurationVersion, error)
+	UpdateTimeouts(ctx context.Context, workspaceID, configurationID, versionID uint64, settings TimeoutSettings) (ConfigurationVersion, error)
+	UpdateTLS(ctx context.Context, workspaceID, configurationID, versionID uint64, settings TLSSettings) (ConfigurationVersion, error)
+	UpdateListener(ctx context.Context, workspaceID, configurationID, versionID uint64, settings ListenerSettings) (ConfigurationVersion, error)
+	Archive(ctx context.Context, workspaceID, configurationID, versionID uint64) (ConfigurationVersion, error)
+	Publish(ctx context.Context, workspaceID, configurationID, versionID uint64) (ConfigurationVersion, error)
+	List(ctx context.Context, workspaceID, configurationID uint64) ([]ConfigurationVersion, error)
+}
+
 // Handler exposes Configuration Version operations over HTTP.
 type Handler struct {
-	service *Service
+	service versionOperations
 }
 
 type timeoutSettingsRequest struct {
@@ -81,7 +94,7 @@ type jwtSettingsRequest struct {
 }
 
 // NewHandler creates a Configuration Version HTTP handler.
-func NewHandler(service *Service) *Handler {
+func NewHandler(service versionOperations) *Handler {
 	return &Handler{service: service}
 }
 

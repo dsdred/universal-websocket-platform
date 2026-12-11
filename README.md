@@ -14,7 +14,7 @@ Universal WebSocket Platform is an open-source platform for creating, configurin
 
 The project is in the **Beta — Complete the Single-Node Runtime** engineering
 milestone and is not production-ready. The repository contains the Control
-Service, in-memory domain APIs, and a production-composed single-node Runtime
+Service, persistent configuration storage, and a production-composed single-node Runtime
 vertical with pre-Upgrade Authentication, deterministic routing,
 transactional Session handoff, and Manager-aware shutdown.
 
@@ -22,8 +22,8 @@ The current repository also contains a built-in **Local Configuration
 Studio** at the Control Service root. It is a trusted local-development UI for
 one existing-API-only flow: create a Workspace, Configuration and Draft, set
 Listener host/port, publish, and inspect the returned state/version plus a
-preliminary WebSocket URL. `Published` does not mean `Running`; data remains
-in memory and is lost on restart; the URL is not a reachability check. The
+preliminary WebSocket URL. `Published` describes the saved version. The preview URL
+is not a reachability check. The
 Studio is not a production Admin UI and does not start or manage Runtime.
 
 The embedded **UWP Control Dashboard** at `/dashboard` adds a Slate Blue shell
@@ -38,25 +38,21 @@ The unauthenticated service is for trusted localhost/same-origin use only.
 Dashboard lets you edit a Configuration name and description while keeping its version history.
 The `/health` endpoint confirms Control Service availability only, not Runtime status.
 
-Run locally with Go, without npm or a frontend build:
-
-```powershell
-$env:UWP_HTTP_HOST="127.0.0.1"
-$env:UWP_HTTP_PORT="18085"
-go run ./cmd/control-service
-```
+Follow the [Local Quick Start](docs/en/quick-start.md) to initialize and open
+an SQLite file using `UWP_STORAGE_PATH`.
 
 Open [Dashboard](http://127.0.0.1:18085/dashboard) or
 [Configuration Studio](http://127.0.0.1:18085/). Without environment overrides,
 the default address is `127.0.0.1:8080`. A fresh service has empty lists; use
 Studio to create and publish a configuration, then return to Dashboard and
-select its Workspace and Configuration. Data disappears on service restart.
+select its Workspace and Configuration. Restart using the same database to
+retain the configuration and its history.
 
 The Configuration Loader, Snapshot Builder, Runtime Bootstrap and Launcher,
 Lifecycle Owner, management routing, operational identity, command
 idempotency, and orchestration prerequisites also exist in isolation. They are
 not wired into a Control Service Runtime-management path: Production
-Activation, external persistence, recovery and reporting implementations,
+Activation, operational Runtime persistence, recovery and reporting implementations,
 and the Control Service Runtime API remain absent. The Runtime vertical supports
 one startup-loaded TLS certificate/key pair and configured Session timeouts;
 certificate rotation/reload and mTLS are not implemented.

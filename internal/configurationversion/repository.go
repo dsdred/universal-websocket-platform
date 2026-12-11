@@ -27,6 +27,7 @@ type ConfigurationExistenceChecker interface {
 
 // ConfigurationVersionRepository stores Configuration Version entities.
 type ConfigurationVersionRepository interface {
+	// Create allocates the next version number when Number is zero.
 	Create(ConfigurationVersion) (ConfigurationVersion, error)
 	Get(uint64) (ConfigurationVersion, error)
 	ListByConfiguration(uint64) ([]ConfigurationVersion, error)

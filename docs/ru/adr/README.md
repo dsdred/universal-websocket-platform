@@ -18,3 +18,4 @@
 - [`0003-runtime-architecture.md`](0003-runtime-architecture.md) — компонентная архитектура Runtime для исполнения immutable Configuration Snapshot.
 - [`0004-handshake-runtime-dependencies.md`](0004-handshake-runtime-dependencies.md) — read-only Runtime capabilities для admission и lifecycle context Handshake.
 - [`0005-production-runtime-observation.md`](0005-production-runtime-observation.md) — Draft proposal sampled Runtime lifecycle observation, source evidence и validity; production admission blocked.
+- [`0006-persistent-configuration-storage.md`](0006-persistent-configuration-storage.md) — SQLite для конфигураций, транзакционные границы и профиль эксплуатации.

@@ -1,22 +1,26 @@
 package configurationversion
 
 import (
+	"errors"
+	"math"
 	"sort"
 	"sync"
 )
 
 // MemoryConfigurationVersionRepository stores Configuration Versions in process memory.
 type MemoryConfigurationVersionRepository struct {
-	mu       sync.RWMutex
-	versions map[uint64]ConfigurationVersion
-	nextID   uint64
+	mu         sync.RWMutex
+	versions   map[uint64]ConfigurationVersion
+	nextID     uint64
+	lastNumber map[uint64]uint32
 }
 
 // NewMemoryConfigurationVersionRepository creates an empty in-memory repository.
 func NewMemoryConfigurationVersionRepository() *MemoryConfigurationVersionRepository {
 	return &MemoryConfigurationVersionRepository{
-		versions: make(map[uint64]ConfigurationVersion),
-		nextID:   1,
+		versions:   make(map[uint64]ConfigurationVersion),
+		nextID:     1,
+		lastNumber: make(map[uint64]uint32),
 	}
 }
 
@@ -25,6 +29,14 @@ func (r *MemoryConfigurationVersionRepository) Create(version ConfigurationVersi
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
+	last := r.lastNumber[version.ConfigurationID]
+	if version.Number == 0 {
+		if last == math.MaxUint32 {
+			return ConfigurationVersion{}, errors.New("configuration version number range exhausted")
+		}
+		version.Number = last + 1
+	}
+	r.lastNumber[version.ConfigurationID] = max(last, version.Number)
 	version.ID = r.nextID
 	r.nextID++
 	stored := cloneConfigurationVersion(version)

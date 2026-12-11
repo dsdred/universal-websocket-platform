@@ -18,3 +18,4 @@ Accepted ADRs are immutable historical records. If a decision changes, add a new
 - [`0003-runtime-architecture.md`](0003-runtime-architecture.md) — component-based Runtime architecture for executing immutable Configuration Snapshots.
 - [`0004-handshake-runtime-dependencies.md`](0004-handshake-runtime-dependencies.md) — read-only Runtime capabilities for Handshake admission and lifecycle context.
 - [`0005-production-runtime-observation.md`](0005-production-runtime-observation.md) — Draft proposal for sampled Runtime lifecycle observation, source evidence and validity; production admission blocked.
+- [`0006-persistent-configuration-storage.md`](0006-persistent-configuration-storage.md) — SQLite configuration storage, transaction boundaries and operating profile.

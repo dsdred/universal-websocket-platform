@@ -1,5 +1,11 @@
 # Перечень решений
 
+[ADR-0006](../docs/ru/adr/0006-persistent-configuration-storage.md) утверждает
+SQLite для долговечных Workspace, Configuration и ConfigurationVersion.
+Транзакции охватывают связанные доменные операции. Runtime containment
+сохраняет отдельный ledger.
+
+
 В этом файле перечислены архитектурные решения и открытые вопросы. Подробное описание решений размещается в `adr/`.
 
 ## Принятые решения

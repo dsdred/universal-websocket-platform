@@ -1331,7 +1331,7 @@ form.addEventListener("submit", async (event) => {
     const reason = error instanceof RequestError ? error.copy : "The request outcome is unknown.";
     setStatus(error instanceof RequestError && error.partialCreation
       ? message("{0} The Listener update was rejected. Studio did not publish the Draft. Inspect Dashboard before another attempt.", error.partialCreation)
-      : message("{0} Inspect Dashboard before another attempt; resources from earlier steps may remain in memory.", message(reason)), "error");
+      : message("{0} Inspect Dashboard before another attempt; resources from earlier steps may already be saved.", message(reason)), "error");
   } finally {
     busy = false; locked = true; syncControls();
     show(startAnotherButton, createPublishRecovery ? "Leave recovery"
