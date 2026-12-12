@@ -90,6 +90,7 @@ func (f *Flow) startPrepared(
 func (f *Flow) startPreparedWithContext(
 	ctx context.Context,
 	preparation runtimelifecycle.LaunchPreparation,
+	verify ...func() error,
 ) (runtimelifecycle.StartOutcome, error) {
 	loadResult, err := f.loader.Load(preparation.LoadRequest())
 	if preparation.Context().Err() != nil {
@@ -115,6 +116,11 @@ func (f *Flow) startPreparedWithContext(
 		)
 	}
 
+	if len(verify) != 0 {
+		if err := verify[0](); err != nil {
+			return f.owner.Start(ctx, preparation, runtimelifecycle.FailedPreparation(err))
+		}
+	}
 	return f.owner.Start(
 		ctx,
 		preparation,

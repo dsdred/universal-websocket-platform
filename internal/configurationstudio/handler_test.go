@@ -168,6 +168,8 @@ func TestScriptStaysWithinApprovedAPIScope(t *testing.T) {
 		`/versions`,
 		`/listener`,
 		`/listener/timeouts`,
+		`/listener/tls`,
+		`/authentication`,
 		`/publish`,
 		`Number.isSafeInteger`,
 		`textContent`,
@@ -183,9 +185,7 @@ func TestScriptStaysWithinApprovedAPIScope(t *testing.T) {
 		`/archive`,
 		`/runtime`,
 		`/recovery`,
-		`/authentication`,
 		`/routing`,
-		`listener/tls`,
 		`setInterval`,
 	} {
 		if strings.Contains(script, forbidden) {
@@ -416,9 +416,11 @@ func TestStudioExistingDraftEditorSurface(t *testing.T) {
 		`id="draft-status"`, `aria-live="polite"`,
 		`id="draft-section"`, `value="listener"`, `value="timeouts"`,
 		`id="timeout-handshake"`, `id="timeout-read"`, `id="timeout-write"`, `id="timeout-idle"`,
-		"Save updates only the selected section of this Draft.", "Saving does not publish.",
+		"Save updates only the selected section of this Draft.",
 		"Read and idle may be zero to disable that timeout.",
-		"Concurrent edits by other clients can overwrite each other.",
+		"Concurrent edits by other clients can overwrite that section.",
+		`id="create-draft-only"`, `value="tls"`, `value="api-key"`,
+		`id="certificate-ref"`, `id="private-key-ref"`, `id="api-key-ref"`,
 	} {
 		if !strings.Contains(string(indexHTML), required) {
 			t.Errorf("editor surface is missing %q", required)

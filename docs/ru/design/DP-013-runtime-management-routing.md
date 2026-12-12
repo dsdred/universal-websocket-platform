@@ -1014,3 +1014,7 @@ construction, никогда не превращается в allow-all. Real Di
 Directory/Owner или production trust graph не создаются. Verified identity lookup
 до DTO или трактовка TLS authentication как consume authorization запрещены.
 Test capability provenance не доказывает production trust, grants или authorization.
+
+## Допуск пилота TASK-162
+
+[DP-028](DP-028-managed-runtime-pilot.md) определяет утверждённый Owner ограниченный production-профиль. Прежние prerequisites действуют для широкой области. Для пилота обязательны долговечная identity, долговечные команды, точная авторизация, безопасные результаты и аварийный барьер. Replacement, rollback и выполнение recovery отложены.

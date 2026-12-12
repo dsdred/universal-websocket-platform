@@ -101,7 +101,9 @@ func (listener *DefaultListener) Start(ctx context.Context) error {
 	}
 	if listener.tlsConfig != nil {
 		if err := ctx.Err(); err != nil {
-			_ = tcpListener.Close()
+			if closeErr := tcpListener.Close(); closeErr != nil && !errors.Is(closeErr, net.ErrClosed) {
+				return errors.Join(err, closeErr, ErrStartupCleanupUnproved)
+			}
 			return err
 		}
 		tcpListener = tls.NewListener(tcpListener, listener.tlsConfig)
@@ -223,6 +225,16 @@ func (listener *DefaultListener) serve(httpServer *http.Server, tcpListener net.
 
 type listenerServeError struct {
 	cause error
+}
+
+// ErrStartupCleanupUnproved marks an uncertain close during listener startup.
+var ErrStartupCleanupUnproved = errors.New("listener startup cleanup is unproved")
+
+// IsTerminalServeError reports a listener-wide failure, distinct from a
+// handshake or per-session error.
+func IsTerminalServeError(err error) bool {
+	var terminal listenerServeError
+	return errors.As(err, &terminal)
 }
 
 func (err listenerServeError) Error() string {

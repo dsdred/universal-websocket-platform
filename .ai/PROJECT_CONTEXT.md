@@ -8,7 +8,7 @@
 
 ## Текущее состояние
 
-Текущая задача — [TASK-161](../docs/tasks/TASK-161-OPERATOR-SECURITY.md), защита Control Service. TASK-160 опубликована через [PR #173](https://github.com/dsdred/universal-websocket-platform/pull/173), merge `a2849c9efbbc9b73898e7cc7a605ab9e30797d54`.
+Текущая задача — [TASK-162](../docs/tasks/TASK-162-RUNTIME-MANAGEMENT.md), управляемый Runtime. Точный scope, checkpoints и приёмку определяет запись задачи. [TASK-161](../docs/tasks/TASK-161-OPERATOR-SECURITY.md) добавила защиту Control Service. TASK-160 опубликована через [PR #173](https://github.com/dsdred/universal-websocket-platform/pull/173), merge `a2849c9efbbc9b73898e7cc7a605ab9e30797d54`.
 
 [TASK-158](../docs/tasks/TASK-158-DASHBOARD-VERSION-HISTORY.md) опубликована через PR #171, merge `5ec818e49a1889d564c6f02f23147164d09514f0`.
 

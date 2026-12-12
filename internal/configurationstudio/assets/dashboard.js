@@ -409,6 +409,9 @@
     versions = [...data].sort((a, b) => b.number - a.number);
     versionFilter.disabled = versions.length === 0;
     renderVersions();
+    if (typeof RuntimeDashboard !== "undefined") {
+      RuntimeDashboard.select(workspace.value, parent, versions.find((version) => version.state === "Published"));
+    }
   }
   function renderVersions() {
     if (versions === null) return;
@@ -445,6 +448,7 @@
       return;
     }
     closeEditor(false);
+    if (typeof RuntimeDashboard !== "undefined") RuntimeDashboard.clear();
     if (controller) controller.abort();
     controller = new AbortController();
     const signal = controller.signal, current = ++generation;

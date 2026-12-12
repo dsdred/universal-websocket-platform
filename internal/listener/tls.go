@@ -103,6 +103,12 @@ func PrepareTLS(ctx context.Context, snapshot runtimeconfig.ListenerSnapshot, re
 	}}, nil
 }
 
+// IsTLSPreparationError reports failures preparing exact TLS material.
+func IsTLSPreparationError(err error) bool {
+	var preparation *tlsPreparationError
+	return errors.As(err, &preparation)
+}
+
 type tlsPreparationError struct {
 	stage string
 	cause error

@@ -27,6 +27,9 @@ var (
 	errNilRuntimeListener = errors.New("runtime Listener is nil")
 )
 
+// ErrStartupCleanupUnproved marks a launch without positive rollback proof.
+var ErrStartupCleanupUnproved = errors.New("Runtime startup cleanup is unproved")
+
 // Host owns an immutable Runtime Snapshot, assembles components, and coordinates their lifecycle.
 type Host interface {
 	Snapshot() runtimeconfig.Snapshot
@@ -273,7 +276,10 @@ func (host *DefaultHost) startTransaction(ctx context.Context) (runtimeCompositi
 	if startupErr != nil {
 		rollbackErr := transaction.rollback(context.Background())
 		if rollbackErr != nil {
-			return runtimeComposition{}, errors.Join(startupErr, rollbackErr)
+			return runtimeComposition{}, errors.Join(startupErr, rollbackErr, ErrStartupCleanupUnproved)
+		}
+		if errors.Is(startupErr, listener.ErrStartupCleanupUnproved) {
+			startupErr = errors.Join(startupErr, ErrStartupCleanupUnproved)
 		}
 		return runtimeComposition{}, startupErr
 	}

@@ -226,6 +226,8 @@ func writeServiceError(w http.ResponseWriter, err error) {
 		httpapi.WriteError(w, http.StatusNotFound, "workspace_not_found", "Workspace not found")
 	case errors.Is(err, ErrMetadataChanged):
 		httpapi.WriteError(w, http.StatusPreconditionFailed, "configuration_changed", "Configuration metadata changed")
+	case errors.Is(err, ErrRuntimeInstanceAssigned):
+		httpapi.WriteError(w, http.StatusConflict, "runtime_instance_assigned", "Configuration owns a Runtime Instance")
 	case errors.Is(err, ErrConfigurationNotFound):
 		httpapi.WriteError(w, http.StatusNotFound, "configuration_not_found", "Configuration not found")
 	default:

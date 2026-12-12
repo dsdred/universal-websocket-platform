@@ -39,6 +39,9 @@ func ParseDomain(value string) (Domain, error) {
 
 func (d Domain) text() string { return hex.EncodeToString(d.value[:]) }
 
+// String returns the canonical containment domain identity.
+func (d Domain) String() string { return d.text() }
+
 // LocalConfig is the independently supplied trusted provisioning descriptor.
 // RootDir locates candidate storage; the remaining fields are expected facts
 // supplied by the deployment boundary, not by that storage.
@@ -48,6 +51,7 @@ type LocalConfig struct {
 	ExpectedCanonicalRoot        string
 	ExpectedPhysicalRootIdentity string
 	StorageAuthorityID           string
+	ExpectedExecutionScope       string
 }
 
 type resultKind uint8
@@ -111,7 +115,7 @@ func (a *ActiveAuthority) GuaranteeLevel() string { return "ProcessContainment" 
 // IsAuthoritative reports whether the private process capability remains valid.
 func (a *ActiveAuthority) IsAuthoritative() bool {
 	return a.isAuthoritative(func() bool {
-		return validateHeld(a.keeper.capability) && a.keeper.db != nil &&
+		return validateBoundary(a.keeper.capability, a.keeper.descriptor) && a.keeper.db != nil &&
 			revalidateExistingProvisioned(a.keeper.db, a.keeper.domain, a.keeper.descriptor) == nil
 	})
 }
@@ -137,20 +141,32 @@ func (a *ActiveAuthority) isAuthoritative(inspect func() bool) bool {
 	return true
 }
 
-var retained struct {
+var retained = struct {
 	sync.Mutex
 	keepers []*keeper
-}
+	domains map[Domain]struct{}
+}{domains: make(map[Domain]struct{})}
 
 // AcquireProcessContainment performs the safety-atomic existing-only bootstrap.
 // It never provisions, repairs, releases, transfers, or reacquires authority.
 func AcquireProcessContainment(domain Domain, config LocalConfig) Result {
 	descriptor, ok := parseDescriptor(domain, config)
-	if !ok {
+	if !ok || !descriptor.matchesExecutionScope() {
 		return Result{kind: resultUnavailable}
 	}
+	retained.Lock()
+	if _, used := retained.domains[domain]; used {
+		retained.Unlock()
+		return Result{kind: resultUnavailable}
+	}
+	retained.domains[domain] = struct{}{}
+	retained.Unlock()
+
 	capability, acquired, valid := tryAcquire(domain)
 	if !acquired {
+		retained.Lock()
+		delete(retained.domains, domain)
+		retained.Unlock()
 		return Result{kind: resultUnavailable}
 	}
 	return finishAcquisition(domain, descriptor, capability, valid)
@@ -168,20 +184,20 @@ func finishAcquisitionWithGeneration(domain Domain, descriptor descriptor, capab
 	retained.Lock()
 	retained.keepers = append(retained.keepers, k)
 	retained.Unlock()
-	if !valid {
+	if !valid || !validateBoundary(capability, descriptor) {
 		k.publishFatal()
 		return Result{kind: resultFatalFenced}
 	}
 
 	db, err := openExistingProvisioned(domain, descriptor)
 	k.db = db
-	if err != nil || !validateHeld(capability) {
+	if err != nil || !validateBoundary(capability, descriptor) {
 		k.publishFatal()
 		return Result{kind: resultFatalFenced}
 	}
 	candidate, err := generate()
 	if err != nil || bootstrapSuccessor(db, domain, candidate) != nil ||
-		revalidateExistingProvisioned(db, domain, descriptor) != nil || !validateHeld(capability) {
+		revalidateExistingProvisioned(db, domain, descriptor) != nil || !validateBoundary(capability, descriptor) {
 		k.publishFatal()
 		return Result{kind: resultFatalFenced}
 	}
@@ -192,6 +208,10 @@ func finishAcquisitionWithGeneration(domain Domain, descriptor descriptor, capab
 	k.committedGeneration = candidate
 	authority := &ActiveAuthority{generation: candidate, keeper: k}
 	return Result{kind: resultActive, authority: authority}
+}
+
+func validateBoundary(capability heldCapability, descriptor descriptor) bool {
+	return descriptor.matchesExecutionScope() && validateHeld(capability)
 }
 
 func newGeneration() (generation, error) {

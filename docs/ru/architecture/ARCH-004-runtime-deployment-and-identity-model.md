@@ -376,6 +376,8 @@ ARCH-004 не изменяет:
 5. recovery и reconciliation после завершения Control Service;
 6. operational error reporting и redaction.
 
+Owner утвердил ограниченный начальный Start, Stop и наблюдение после специальных проверок §19. Допуск, аварийный барьер и отложенные контракты определяет [DP-028](../design/DP-028-managed-runtime-pilot.md).
+
 Process isolation, automatic restart, scheduling и clustering остаются более поздними решениями и не являются prerequisites начальной in-process single-node реализации.
 
 ## 20. Решение

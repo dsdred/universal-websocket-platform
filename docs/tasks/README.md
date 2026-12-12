@@ -1,5 +1,7 @@
 # Task Records
 
+[TASK-162 — Runtime Management](TASK-162-RUNTIME-MANAGEMENT.md) — candidate and acceptance evidence.
+
 [TASK-161 — Operator Security](TASK-161-OPERATOR-SECURITY.md) — In Progress.
 
 [TASK-160 — Долговечное хранение конфигураций](TASK-160-PERSISTENT-CONFIGURATION-STORAGE.md) — Published ([PR #173](https://github.com/dsdred/universal-websocket-platform/pull/173)).

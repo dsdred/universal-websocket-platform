@@ -1,5 +1,14 @@
 # Текущее состояние
 
+Кандидат [TASK-162](../docs/tasks/TASK-162-RUNTIME-MANAGEMENT.md) подключает
+один узел Control Service к управляемому in-process Runtime. Защищённые
+Start, Stop, Runtime status и результат точной команды используют SQLite v3,
+эксклюзивную execution generation Windows/Linux и локальный crash barrier.
+Studio сохраняет ссылки TLS и API-ключа, Dashboard показывает запущенную
+версию, Instance ID, Attempt ID и подтверждённый bind. Внешний клиент
+использует WSS с проверкой сертификата и X-API-Key. Контракт развёртывания
+описан в [DP-028](../docs/ru/design/DP-028-managed-runtime-pilot.md).
+
 [TASK-161](../docs/tasks/TASK-161-OPERATOR-SECURITY.md) добавляет вход единственного оператора, CLI настройки, SQLite v2 и защиту Dashboard, Studio и Control API. Публичный GET /health показывает доступность Control Service. Сессии отзываются при перезапуске.
 
 [TASK-160](../docs/tasks/TASK-160-PERSISTENT-CONFIGURATION-STORAGE.md) в отдельном worktree подключает SQLite для Workspace, Configuration и ConfigurationVersion. Штатный запуск требует `UWP_STORAGE_PATH` и ранее инициализированный локальный файл. Точная Published-версия доступна через Persistent Source. Статус проверок указан в записи задачи.

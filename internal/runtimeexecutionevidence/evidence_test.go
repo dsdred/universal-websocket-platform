@@ -365,7 +365,7 @@ func TestConcreteConstructorFailsClosedWithoutDeclaredAuthority(t *testing.T) {
 	composer := NewComposer(domain, nil, boundStore(t))
 	handle := composer.Query(context.Background(), domain, testInstance, testAttempt, testGeneration, GenerationStatus)
 	want := GuaranteeNotDeclared
-	if runtime.GOOS != "windows" {
+	if runtime.GOOS != "windows" && runtime.GOOS != "linux" {
 		want = UnsupportedTopology
 	}
 	assertResult(t, handle.Consume(context.Background()), Unknown, want)

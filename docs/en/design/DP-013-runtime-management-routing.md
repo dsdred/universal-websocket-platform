@@ -1015,3 +1015,7 @@ construction closed, never allow-all. No real DiagnosticsPrincipal, Directory/Ow
 or production trust graph is created. Verified identity lookup before DTO, or
 treating TLS authentication as consume authorization, is forbidden. Test capability
 provenance is not production trust, grants or authorization evidence.
+
+## TASK-162 pilot admission
+
+[DP-028](DP-028-managed-runtime-pilot.md) specifies the Owner-approved bounded production profile. The earlier prerequisites still apply to the broader production scope. In the pilot, durable identity, command storage, exact authorization, safe results and crash fencing are required. Replacement, rollback and recovery execution are deferred.

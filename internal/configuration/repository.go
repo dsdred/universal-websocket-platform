@@ -9,6 +9,9 @@ import (
 // ErrConfigurationNotFound indicates that a Configuration does not exist in the requested Workspace.
 var ErrConfigurationNotFound = errors.New("configuration not found")
 
+// ErrRuntimeInstanceAssigned reports that the pilot still owns Runtime identity for this Configuration.
+var ErrRuntimeInstanceAssigned = errors.New("configuration owns a Runtime Instance")
+
 // ErrWorkspaceNotFound indicates that the parent Workspace does not exist.
 var ErrWorkspaceNotFound = errors.New("workspace not found")
 

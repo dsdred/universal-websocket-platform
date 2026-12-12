@@ -448,3 +448,68 @@ record before exposing authority. The first generation requires validated
 ambiguous guarantee or unreconciled state fails closed; after acquisition it
 fatal-fences and terminates the process. Evidence, composition, recovery,
 reporting, provisioning implementation, and activation remain later work.
+
+## TASK-162 Slice 0: pilot generation foundation
+
+Owner authorized this bounded prerequisite. Implementation is planned. The
+existing guarantee and separate bbolt ledger remain authoritative.
+
+Split verification into 0a (platform capability and ledger behavior) and 0b
+(trusted provisioning and Control Service composition). They form one pilot
+admission prerequisite and are not separate releases.
+
+- Windows retains its private non-inheritable global named event over one
+  trusted fixed local storage root.
+- Linux uses a private abstract AF_UNIX SOCK_STREAM socket, created with
+  SOCK_CLOEXEC and bound exclusively
+  to a fixed prefix and the exact domain ID. It never listens, transfers a handle,
+  or closes an acquired descriptor from application code. Fork, re-exec and
+  descriptor export are excluded while held. The trusted configuration pins the
+  kernel boot and network namespace identity independently of candidate storage.
+  The actual scope must match before bind and during revalidation along with the
+  descriptor and endpoint. Same-boot process restarts preserve this scope. A
+  kernel reboot, changed namespace or unavailable identity fails closed with no
+  automatic requalification. Test cross-namespace refusal with the same trusted
+  descriptor and storage. The Linux profile has one trusted network namespace
+  and one authoritative ext4 root. Multiple containers,
+  separate WSL distributions for the same domain, network storage and mutable
+  mount aliases are outside the profile. Root and ledger paths are checked
+  against the independently provisioned canonical and physical identities;
+  kernel link and mount metadata reject aliases outside that boundary.
+- Offline provisioning creates a fresh domain and authority ID and a valid empty
+  generation ledger in a dedicated deployment directory. The trusted administrator
+  publishes the resulting descriptor separately from candidate storage through
+  the service configuration and protects it against replacement and rollback.
+  Bootstrap is existing-only. Failed provisioning leaves no usable descriptor.
+- A configured Control Service bootstraps before opening HTTP. Pre-acquisition
+  refusal returns a startup failure. Post-acquisition faults permanently fence
+  the authority and cause the process to exit. Commands cannot claim or load
+  through a stale or unavailable generation. An accepted command does not get
+  a replacement permit. After loss, use the Host-owned shutdown path for best
+  effort cleanup and preserve unresolved facts unless exact completion is
+  proved. The runtime command wiring introduced by later slices must enforce
+  the same gate at claim and immediately before the bound LoadExact.
+- The capability is kept until process termination, independent of SQLite
+  shutdown and lock release. A new generation provides no positive lifecycle
+  result and leaves prior blocked Launch Attempts and Commands fenced.
+
+### Pilot deployment
+
+Create an absolute dedicated containment root under a trusted administrator-owned
+deployment boundary. Use `control-service runtime-containment init <absolute-root>`
+in the target OS and scope. Store its JSON output outside that root in a protected,
+single-link regular file, and set `UWP_RUNTIME_CONTAINMENT_DESCRIPTOR` to its
+absolute path. Keep the descriptor read-only for the service and grant its
+unprivileged identity write access to the ledger. Prevent replacement, rollback
+or copying the authority as a unit. The ordinary startup without a descriptor
+keeps only the existing authoring service available. A configured descriptor
+that cannot validate prevents HTTP startup.
+
+The Linux profile uses local ext4, a boot-bound network namespace identity,
+a root mount identity, and ext4 file handles that identify an inode incarnation.
+A kernel reboot needs trusted requalification outside the pilot. Windows uses
+a fixed local filesystem and the existing global event. A detected live authority
+loss causes bounded shutdown and nonzero exit. The stock Service startup uses
+this bootstrap; the managed flow entry validates the current generation before
+Owner claim and before Load. Product Start/Stop wiring and durable attempt and
+command crash fencing are subjects of the following TASK-162 slices.

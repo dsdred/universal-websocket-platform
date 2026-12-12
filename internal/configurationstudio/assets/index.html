@@ -107,8 +107,10 @@
           <select id="draft-section" disabled>
             <option value="listener" data-i18n>Listener address</option>
             <option value="timeouts" data-i18n>Timeouts</option>
+            <option value="tls" data-i18n>TLS Secret References</option>
+            <option value="api-key" data-i18n>API-key Secret Reference</option>
           </select>
-          <p data-i18n>Save updates only the selected section of this Draft. TLS, authentication and routing remain unchanged. Saving does not publish. Concurrent edits by other clients can overwrite each other.</p>
+          <p data-i18n>Save updates only the selected section of this Draft. Concurrent edits by other clients can overwrite that section.</p>
         </div>
         <div id="workspace-fields">
           <label for="workspace-name" data-i18n>Workspace name</label>
@@ -152,7 +154,19 @@
               <p id="timeout-idle-error" class="listener-field-error" aria-live="polite"></p></div>
           </div>
         </div>
+        <div id="tls-fields" class="listener-fields" hidden>
+          <div><label for="certificate-ref" data-i18n>Certificate chain reference</label>
+            <input id="certificate-ref" type="text" maxlength="255" autocomplete="off" spellcheck="false" disabled></div>
+          <div><label for="private-key-ref" data-i18n>Private key reference</label>
+            <input id="private-key-ref" type="text" maxlength="255" autocomplete="off" spellcheck="false" disabled></div>
+        </div>
+        <div id="api-key-fields" hidden>
+          <label for="api-key-ref" data-i18n>API-key reference</label>
+          <input id="api-key-ref" type="text" maxlength="255" autocomplete="off" spellcheck="false" disabled>
+          <p data-i18n>Saving this section sets one required X-API-Key provider. Enter the deployment reference.</p>
+        </div>
         <button id="submit-button" type="submit" data-i18n>Create and publish</button>
+        <button id="create-draft-only" type="submit" data-i18n>Create Draft</button>
       </form>
 
       <p><a href="/dashboard" target="_blank" rel="noopener" data-i18n>Inspect current resources in Dashboard</a></p>

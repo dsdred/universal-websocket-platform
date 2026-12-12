@@ -31,9 +31,14 @@ const nameFields = [
   ["workspaceName", "workspace-name", "Enter a Workspace name.", "Workspace name must not exceed 100 characters."],
   ["configurationName", "configuration-name", "Enter a Configuration name.", "Configuration name must not exceed 100 characters."],
 ].map(([key, id, required, tooLong]) => ({ key, input: $(id), output: $(`${id}-error`), required, tooLong }));
+const draftOnlyButton = $("create-draft-only");
+const secretSections = {
+  tls: { path: "/listener/tls", inputs: { certificateRef: $("certificate-ref"), privateKeyRef: $("private-key-ref") } },
+  "api-key": { path: "/authentication", inputs: { secretRef: $("api-key-ref") } },
+};
 const controls = [mode, workspaceChoice, configurationChoice, $("reload-lists"),
   ...nameFields.map(({ input }) => input), $("listener-host"), $("listener-port"), sectionChoice,
-  ...timeoutFields.map(({ input }) => input), submitButton];
+  ...timeoutFields.map(({ input }) => input), draftOnlyButton, submitButton];
 let busy = false, locked = false, loading = false, listGeneration = 0, listController;
 let workspaces = new Map(), configurations = new Map(), drafts = new Map();
 let draftDiscoveryFailed = false;
@@ -229,6 +234,10 @@ for (const field of timeoutFields) {
 }
 
 function dirty() {
+  const secretSection = secretSections[editorSection];
+  if (openedDraft && secretSection) {
+    return Object.entries(secretSection.inputs).some(([key, input]) => input.value !== openedDraft[editorSection][key]);
+  }
   if (openedDraft && editorSection === "timeouts") return timeoutFields.some(({ key, input }) => input.value !== String(openedDraft.timeouts[key]));
   return !!openedDraft && (hostInput.value !== openedDraft.host || portInput.value !== String(openedDraft.port));
 }
@@ -355,7 +364,8 @@ function updateDirty() {
   if (editing() && openedDraft && !staleDraft && !saveUnknown && !publishNeedsReload && !publicationRecovery) draftStatus(dirty() ? "Unsaved Draft changes." : "Draft section is unchanged.");
   syncControls();
 }
-for (const input of [hostInput, portInput, ...timeoutFields.map(({ input }) => input)]) input.addEventListener("input", updateDirty);
+for (const input of [hostInput, portInput, ...timeoutFields.map(({ input }) => input),
+  ...Object.values(secretSections).flatMap(({ inputs }) => Object.values(inputs))]) input.addEventListener("input", updateDirty);
 window.addEventListener("beforeunload", (event) => {
   if (busy || dirty() || saveUnknown) { event.preventDefault(); event.returnValue = ""; }
 });
@@ -427,11 +437,18 @@ function syncControls() {
     publicationRecovery ? "Refresh versions" : draftDiscoveryFailed ? "Retry Draft list" : "Reload Draft");
   publishButton.disabled = !!pendingConfirmation || !canPublish(openedDraft);
   sectionChoice.disabled ||= loading || !openedDraft;
+  draftOnlyButton.hidden = !["new-workspace", "new-configuration"].includes(mode.value);
+  draftOnlyButton.disabled ||= loading;
+  for (const [section, { inputs }] of Object.entries(secretSections)) {
+    const visible = editing() && editorSection === section;
+    $(section + "-fields").hidden = !visible;
+    for (const input of Object.values(inputs)) input.disabled = !visible || !openedDraft || loading || busy || locked || !!publicationRecovery;
+  }
   $("timeout-fields").hidden = !editing() || editorSection !== "timeouts";
   $("listener-fields").hidden = editing() ? editorSection !== "listener" : mode.value === "existing-configuration";
   for (const { input } of timeoutFields) input.disabled ||= !editing() || !openedDraft || loading;
   if (editing()) {
-    show(submitButton, editorSection === "timeouts" ? "Save timeouts" : "Save listener");
+    show(submitButton, { timeouts: "Save timeouts", tls: "Save TLS", "api-key": "Save API-key provider" }[editorSection] || "Save listener");
     hostInput.disabled ||= !openedDraft || loading;
     portInput.disabled ||= !openedDraft || loading;
     submitButton.disabled ||= !openedDraft || !!staleDraft || saveUnknown || !dirty();
@@ -664,7 +681,7 @@ async function runFlow(values) {
   setStatus("Creating draft version…");
   const draft = await requestJSON(`/api/v1/workspaces/${workspaceID}/configurations/${configurationID}/versions`, "POST", 201, {});
   versionResponse(draft, configurationID, "Draft");
-  if (values.mode === "existing-configuration") {
+  if (values.mode === "existing-configuration" || values.draftOnly) {
     if (typeof draft.createdAt !== "string" || !Number.isFinite(Date.parse(draft.createdAt))) {
       throw new LocalError("Unexpected version response or scope.");
     }
@@ -735,8 +752,13 @@ function draftProjection(version, configurationID) {
   if (createdAt !== null && !validCreationTime(createdAt)) {
     throw new LocalError("Unexpected Control Service response.");
   }
+  const tls = listener.tls?.enabled ? listener.tls : {};
+  const providers = version.authentication?.providers;
+  const provider = version.authentication?.enabled && providers?.length === 1 && providers[0]?.enabled &&
+    providers[0].type === "api-key" && providers[0].apiKey?.header === "X-API-Key" ? providers[0] : null;
   return { id: version.id, configurationID, number: version.number, state: version.state, host: listener.host, port: listener.port,
-    timeouts, updatedAt, createdAt };
+    tls: { certificateRef: tls.certificateRef || "", privateKeyRef: tls.privateKeyRef || "" }, tlsMinVersion: tls.minVersion || "1.2",
+    "api-key": { secretRef: provider?.apiKey.secretRef || "" }, timeouts, updatedAt, createdAt };
 }
 function restoreEditorInputs() {
   if (!openedDraft) return;
@@ -744,9 +766,12 @@ function restoreEditorInputs() {
   clearTimeoutErrors();
   hostInput.value = openedDraft.host; portInput.value = String(openedDraft.port);
   for (const { key, input } of timeoutFields) input.value = String(openedDraft.timeouts[key]);
+  for (const [section, { inputs }] of Object.entries(secretSections)) {
+    for (const [key, input] of Object.entries(inputs)) input.value = openedDraft[section][key];
+  }
 }
 guardChoice(sectionChoice, () => {
-  if (loading || !["listener", "timeouts"].includes(sectionChoice.value)) { restoreChoices(); return; }
+  if (loading || !["listener", "timeouts", "tls", "api-key"].includes(sectionChoice.value)) { restoreChoices(); return; }
   editorSection = sectionChoice.value;
   restoreEditorInputs();
   if (!staleDraft && !saveUnknown) draftStatus("Editing section changed. No unsaved changes.");
@@ -791,7 +816,7 @@ function applyDraftList(versions, scope, selected = null) {
   }
   saveUnknown = false;
   publishNeedsReload = false;
-  draftStatus(openedDraft ? "Draft opened. Choose listener address or timeouts to edit."
+  draftStatus(openedDraft ? "Draft opened. Choose an editing section."
     : drafts.size ? "Select a Draft to open it." : "No Drafts in this Configuration.");
   rememberChoices();
 }
@@ -1006,6 +1031,15 @@ openCreatedDraftButton.addEventListener("click", async () => {
       return;
     }
 
+    if (!workspaces.has(target.workspaceID) || !configurations.has(target.configurationID)) {
+      const currentWorkspaces = resourceList(await requestJSON("/api/v1/workspaces", "GET", 200));
+      const currentConfigurations = resourceList(await requestJSON(`/api/v1/workspaces/${target.workspaceID}/configurations`, "GET", 200), target.workspaceID);
+      if (!currentWorkspaces.has(target.workspaceID) || !currentConfigurations.has(target.configurationID)) throw new LocalError("Unexpected configuration scope.");
+      workspaces = currentWorkspaces;
+      configurations = currentConfigurations;
+      fill(workspaceChoice, workspaces, "Select a Workspace");
+      fill(configurationChoice, configurations, "Select a Configuration");
+    }
     openDraftEditor(versions, target, selected);
   } catch (_) {
     setStatus("Could not open the created Draft. Try opening it again.", "error");
@@ -1101,35 +1135,58 @@ reloadDraftButton.addEventListener("click", async (event) => {
   return requestAction(event.currentTarget, () => loadDrafts(openedDraft.id),
     "Discard local Draft edits and load the current stored values from Control Service?");
 });
+function readSecretReferences(inputs) {
+  const values = {};
+  for (const [key, input] of Object.entries(inputs)) {
+    const value = input.value.trim();
+    if (!/^[a-zA-Z0-9_.-]+(?:\/[a-zA-Z0-9_.-]+)*$/.test(value) || value.length > 255 || value.includes("-----BEGIN")) {
+      setStatus("Enter a valid deployment reference in each field.", "error");
+      input.focus();
+      return null;
+    }
+    values[key] = value;
+  }
+  return values;
+}
+
 async function saveDraft() {
   if (!openedDraft || staleDraft || saveUnknown || !dirty()) return;
   const target = openedDraft;
+  const section = editorSection;
+  const secretSection = secretSections[section];
   let scope, body;
   try {
     scope = editorScope();
     if (selectedID(draftChoice, drafts) !== openedDraft.id || scope.workspaceID !== openedDraft.workspaceID || scope.configurationID !== openedDraft.configurationID) throw new LocalError("Draft selection changed. Reload before saving.");
-    body = editorSection === "timeouts" ? validateTimeoutFields() : validateListenerFields();
+    body = secretSection ? readSecretReferences(secretSection.inputs) :
+      section === "timeouts" ? validateTimeoutFields() : validateListenerFields();
     if (!body) return;
   } catch (error) { setStatus(error.copy, "error"); return; }
-  const section = editorSection;
-  invalidateLists(); busy = true; syncControls(); setStatus(section === "timeouts" ? "Saving Draft timeouts…" : "Saving Draft listener…");
+  invalidateLists(); busy = true; syncControls(); setStatus(secretSection ? "Saving Draft references…" :
+    section === "timeouts" ? "Saving Draft timeouts…" : "Saving Draft listener…");
   let rejectedInput, focusStatus = false;
   try {
-    const suffix = section === "timeouts" ? "/listener/timeouts" : "/listener";
-    const response = await requestJSON(`${versionsPath(scope)}/${target.id}${suffix}`, "PUT", 200, body);
+    const suffix = secretSection?.path || (section === "timeouts" ? "/listener/timeouts" : "/listener");
+    const payload = section === "tls" ? { enabled: true, minVersion: target.tlsMinVersion, ...body } :
+      section === "api-key" ? { enabled: true, providers: [{ name: "key", type: "api-key", enabled: true, priority: 1,
+        apiKey: { header: "X-API-Key", ...body } }] } : body;
+    const response = await requestJSON(`${versionsPath(scope)}/${target.id}${suffix}`, "PUT", 200, payload);
     const saved = draftProjection(response, scope.configurationID);
-    const savedSection = section === "timeouts" ? saved.timeouts : saved;
+    const savedSection = section === "listener" ? saved : saved[section];
     if (saved.id !== openedDraft.id || saved.number !== openedDraft.number || saved.state !== "Draft" ||
         Object.keys(body).some((key) => savedSection[key] !== body[key])) throw new LocalError("Unexpected saved section response.");
     // A section Save acknowledges only that section; unrelated baselines require an explicit fresh read.
-    publishNeedsReload ||= section === "timeouts"
-      ? saved.host !== openedDraft.host || saved.port !== openedDraft.port
-      : timeoutFields.some(({ key }) => saved.timeouts[key] !== openedDraft.timeouts[key]);
+    publishNeedsReload ||= (section !== "listener" && (saved.host !== target.host || saved.port !== target.port)) ||
+      (section !== "timeouts" && timeoutFields.some(({ key }) => saved.timeouts[key] !== target.timeouts[key])) ||
+      Object.keys(secretSections).some((key) => key !== section &&
+        Object.keys(target[key]).some((field) => target[key][field] !== saved[key][field])) ||
+      (section !== "tls" && saved.tlsMinVersion !== target.tlsMinVersion);
     openedDraft = { ...openedDraft, updatedAt: saved.updatedAt,
-      ...(section === "timeouts" ? { timeouts: saved.timeouts } : { host: saved.host, port: saved.port }) };
+      ...(section === "listener" ? { host: saved.host, port: saved.port } : { [section]: saved[section] }) };
     drafts.set(saved.id, openedDraft); restoreEditorInputs();
     draftStatus(publishNeedsReload ? "The stored Draft changed. Reload Draft before publishing." : "Draft section saved. No unsaved changes.");
-    setStatus(section === "timeouts" ? "Timeouts saved to the existing Draft. It has not been published." : "Listener saved to the existing Draft. It has not been published.", "success");
+    setStatus(secretSection ? "References saved to the Draft." :
+      section === "timeouts" ? "Timeouts saved to the existing Draft. It has not been published." : "Listener saved to the existing Draft. It has not been published.", "success");
   } catch (error) {
     const unavailable = rejectedDraft(error, "version_not_editable");
     if (unavailable && markDraftStale(target, unavailable)) {
@@ -1308,13 +1365,16 @@ form.addEventListener("submit", async (event) => {
   let names, listener;
   if (mode.value === "new-workspace" || mode.value === "new-configuration") {
     const validation = validateNames();
-    listener = validateListenerFields(!validation.firstInvalid);
+    if (event.submitter !== draftOnlyButton) listener = validateListenerFields(!validation.firstInvalid);
     if (validation.firstInvalid) { validation.firstInvalid.focus(); return; }
-    if (!listener) return;
+    if (!listener && event.submitter !== draftOnlyButton) return;
     names = validation.names;
   }
   let values;
-  try { values = inputValues(names, listener); }
+  try {
+    const draftOnly = event.submitter === draftOnlyButton;
+    values = { ...inputValues(names, draftOnly ? {} : listener), draftOnly };
+  }
   catch (error) { setStatus(error.copy, "error"); return; }
   invalidateLists(); busy = true; syncControls();
   let success = false;

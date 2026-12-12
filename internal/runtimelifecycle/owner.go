@@ -2,9 +2,11 @@ package runtimelifecycle
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sync"
 
+	"github.com/dsdred/universal-websocket-platform/internal/listener"
 	"github.com/dsdred/universal-websocket-platform/internal/runtime"
 	"github.com/dsdred/universal-websocket-platform/internal/runtimeconfig"
 	"github.com/dsdred/universal-websocket-platform/internal/runtimeconfigload"
@@ -34,6 +36,7 @@ type attemptState struct {
 	startDone    chan struct{}
 	startOutcome StartOutcome
 	startReady   bool
+	managedError error
 
 	stopDone    chan struct{}
 	stopOutcome StopOutcome
@@ -50,6 +53,8 @@ type Owner struct {
 	nextAttemptID   LaunchAttemptIDSource
 	dependencies    *runtime.DependencyBindings
 	launch          launchFunction
+	hooks           ManagedHooks
+	admissionClosed bool
 
 	desired DesiredState
 	actual  ActualState
@@ -75,6 +80,26 @@ func NewOwner(
 		dependencies,
 		launchRuntime,
 	)
+}
+
+// ManagedHooks publishes authenticated facts at the same Owner cut as Ready
+// or the Stop claim. Callbacks must not re-enter Owner.
+type ManagedHooks struct {
+	Ready          func(AttemptFact, runtimeconfig.ListenerSnapshot) error
+	BeforeStop     func(AttemptFact) error
+	ListenerFailed func(AttemptFact)
+}
+
+// NewManagedOwner keeps the lifecycle and resource ownership in the existing
+// Owner while allowing an approved composition to persist exact Owner facts.
+func NewManagedOwner(workspaceID, configurationID uint64, instanceID runtimeconfigload.RuntimeInstanceID,
+	nextAttemptID LaunchAttemptIDSource, dependencies *runtime.DependencyBindings, hooks ManagedHooks) (*Owner, error) {
+	o, err := NewOwner(workspaceID, configurationID, instanceID, nextAttemptID, dependencies)
+	if err != nil {
+		return nil, err
+	}
+	o.hooks = hooks
+	return o, nil
 }
 
 func newOwner(
@@ -185,7 +210,21 @@ func (o *Owner) PrepareStart(request StartRequest) (LaunchPreparation, error) {
 	return preparation, nil
 }
 
+// CloseAdmission seals Start and captures the exact active attempt for drain.
+func (o *Owner) CloseAdmission() (AttemptFact, bool) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	o.admissionClosed = true
+	if o.active == nil {
+		return AttemptFact{}, false
+	}
+	return o.active.fact, true
+}
+
 func (o *Owner) startClaimAllowedLocked() bool {
+	if o.admissionClosed {
+		return false
+	}
 	if o.active != nil {
 		return false
 	}
@@ -220,9 +259,9 @@ func (o *Owner) Start(
 			return StartOutcome{}, err
 		}
 		if attempt.startReady {
-			outcome := attempt.startOutcome
+			outcome, err := attempt.startOutcome, attempt.managedError
 			o.mu.Unlock()
-			return outcome, nil
+			return outcome, err
 		}
 		done := attempt.startDone
 		o.mu.Unlock()
@@ -250,9 +289,9 @@ func (o *Owner) Start(
 			return StartOutcome{}, err
 		}
 		if attempt.startReady {
-			outcome := attempt.startOutcome
+			outcome, err := attempt.startOutcome, attempt.managedError
 			o.mu.Unlock()
-			return outcome, nil
+			return outcome, err
 		}
 		done := attempt.startDone
 		o.mu.Unlock()
@@ -293,6 +332,18 @@ func (o *Owner) Start(
 	)
 	attempt.diagnostics = diagnostics
 	attempt.launchDependencies = launchDependencies
+	if o.hooks.ListenerFailed != nil {
+		report := launchDependencies.TerminalErrorReporter
+		fact := attempt.fact
+		launchDependencies.TerminalErrorReporter = func(err error) {
+			if report != nil {
+				report(err)
+			}
+			if listener.IsTerminalServeError(err) {
+				o.hooks.ListenerFailed(fact)
+			}
+		}
+	}
 	attempt.fact.phase = AttemptLaunching
 	done := attempt.startDone
 	o.mu.Unlock()
@@ -440,6 +491,14 @@ func (o *Owner) stopLocked(
 		return outcome, nil
 	}
 
+	if o.hooks.BeforeStop != nil && (attempt.fact.phase == AttemptPreparing ||
+		attempt.fact.phase == AttemptLaunching || attempt.fact.phase == AttemptRunning) {
+		if err := o.hooks.BeforeStop(attempt.fact); err != nil {
+			o.mu.Unlock()
+			return StopOutcome{}, err
+		}
+	}
+
 	switch attempt.fact.phase {
 	case AttemptPreparing:
 		attempt.fact.stopOrigin = StopBeforeRunning
@@ -521,6 +580,20 @@ func (o *Owner) runLaunch(attempt *attemptState, snapshot runtimeconfig.Snapshot
 		if attempt.fact.stopOrigin == StopNotClaimed &&
 			o.active == attempt &&
 			o.desired == DesiredRunning {
+			if o.hooks.Ready != nil {
+				attempt.managedError = o.hooks.Ready(attempt.fact, snapshot.Listener())
+			}
+			if attempt.managedError != nil {
+				attempt.fact.stopOrigin = StopBeforeRunning
+				attempt.fact.phase = AttemptStopping
+				o.desired, o.actual = DesiredStopped, ActualStopping
+				attempt.stopDone = make(chan struct{})
+				attempt.stopStarted = true
+				o.mu.Unlock()
+				attempt.cancel()
+				o.runHostStop(attempt, result.host)
+				return
+			}
 			attempt.fact.phase = AttemptRunning
 			attempt.fact.runningPublished = true
 			o.actual = ActualRunning
@@ -535,6 +608,17 @@ func (o *Owner) runLaunch(attempt *attemptState, snapshot runtimeconfig.Snapshot
 				runStop = true
 			}
 		}
+	} else if startup, ok := result.outcome.StartupFailure(); ok &&
+		errors.Is(startup, runtime.ErrStartupCleanupUnproved) {
+		attempt.fact.phase = AttemptStopping
+		attempt.fact.terminalKind = AttemptStopFailed
+		o.actual = ActualFailed
+		o.publishStartLocked(attempt, StartOutcome{
+			kind: StartLaunchFailed, attempt: attempt.fact, launchOutcome: result.outcome,
+		})
+		o.publishStopLocked(attempt, StopOutcome{
+			kind: StopFailed, attempt: attempt.fact, hasAttempt: true, failure: startup,
+		})
 	} else if attempt.fact.stopOrigin == StopBeforeRunning {
 		retireDiagnosticsLocked(attempt)
 		attempt.fact.phase = AttemptHistorical
@@ -660,9 +744,9 @@ func (o *Owner) waitStart(
 	select {
 	case <-done:
 		o.mu.Lock()
-		outcome := attempt.startOutcome
+		outcome, err := attempt.startOutcome, attempt.managedError
 		o.mu.Unlock()
-		return outcome, nil
+		return outcome, err
 	case <-ctx.Done():
 		return StartOutcome{}, ctx.Err()
 	}
