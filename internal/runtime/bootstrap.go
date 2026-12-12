@@ -43,6 +43,7 @@ const (
 // DependencyBindings contains the fixed capabilities borrowed by Runtime Host composition.
 type DependencyBindings struct {
 	SecretResolver        secretresolver.Resolver
+	PrepareSecrets        func(context.Context, runtimeconfig.Snapshot) (secretresolver.Resolver, error)
 	LegacyMessageHandler  message.Handler
 	TerminalErrorReporter func(error)
 	// DiagnosticsProducer is an optional copied capability; zero disables diagnostics.
@@ -209,6 +210,14 @@ func bootstrap(request *BootstrapRequest, factory bootstrapHostFactory) Bootstra
 		)
 	}
 
+	resolver := request.Dependencies.SecretResolver
+	if prepare := request.Dependencies.PrepareSecrets; prepare != nil {
+		pinned, err := prepare(request.StartupContext, request.Snapshot)
+		if err != nil || isNilBootstrapCapability(pinned) {
+			return newBootstrapFailure(BootstrapStageDependencyBinding, BootstrapCodeMissingSecretResolver, err)
+		}
+		resolver = pinned
+	}
 	handler := request.Dependencies.LegacyMessageHandler
 	if isNilBootstrapCapability(handler) {
 		handler = nil
@@ -217,7 +226,7 @@ func bootstrap(request *BootstrapRequest, factory bootstrapHostFactory) Bootstra
 
 	host, err := factory(
 		request.Snapshot,
-		request.Dependencies.SecretResolver,
+		resolver,
 		handler,
 		reporter,
 	)

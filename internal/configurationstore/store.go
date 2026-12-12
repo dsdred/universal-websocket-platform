@@ -30,12 +30,14 @@ var schema string
 
 // Store owns the connection and the operating-system lock on the database file.
 type Store struct {
-	closed bool
-	mutex  sync.Mutex
-	conn   *sql.Conn
-	db     *sql.DB
-	file   *os.File
-	key    [32]byte
+	closed           bool
+	mutex            sync.Mutex
+	runtimeCommandMu sync.Mutex
+	runtimePermits   map[runtimeCommandIdentity]*RuntimeCommandPermit
+	conn             *sql.Conn
+	db               *sql.DB
+	file             *os.File
+	key              [32]byte
 }
 
 // Initialize creates and validates a new, exclusively created database.
@@ -160,7 +162,7 @@ func checkHeader(file *os.File) error {
 	if !bytes.Equal(header[:16], []byte("SQLite format 3\x00")) || binary.BigEndian.Uint32(header[68:72]) != applicationID {
 		return errors.New("file is not a UWP configuration database")
 	}
-	if version := binary.BigEndian.Uint32(header[60:64]); version != schemaVersion && version != operatorSchemaVersion {
+	if version := binary.BigEndian.Uint32(header[60:64]); version != schemaVersion && version != operatorSchemaVersion && version != runtimeSchemaVersion {
 		return fmt.Errorf("unsupported configuration database schema %d", version)
 	}
 	return nil

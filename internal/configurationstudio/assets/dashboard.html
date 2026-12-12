@@ -11,6 +11,7 @@
   <script src="/configuration-studio/control-navigation.js" defer></script>
   <script src="/configuration-studio/operator.js" defer></script>
   <script src="/configuration-studio/configuration-name.js" defer></script>
+  <script src="/configuration-studio/runtime-dashboard.js" defer></script>
   <script src="/configuration-studio/dashboard.js" defer></script>
 </head>
 <body>
@@ -85,6 +86,16 @@
             <button type="button" id="edit-configuration" disabled data-i18n>Edit Configuration</button>
           </section>
         </div>
+        <section id="runtime-card" class="card" aria-labelledby="runtime-heading" hidden>
+          <h2 id="runtime-heading" data-i18n>Managed Runtime</h2>
+          <dl id="runtime-facts" aria-live="polite"></dl>
+          <p id="runtime-status" class="status" role="status"></p>
+          <div class="page-actions">
+            <button type="button" id="runtime-start" data-i18n disabled>Start Published version</button>
+            <button type="button" id="runtime-stop" data-i18n disabled>Stop attempt</button>
+            <button type="button" id="runtime-refresh" data-i18n>Refresh Runtime</button>
+          </div>
+        </section>
         <section class="card versions" aria-labelledby="versions-heading">
           <div class="card-heading"><h2 id="versions-heading" data-i18n>Versions</h2><span id="version-count" class="muted" role="status" data-i18n>Select a configuration</span></div>
           <p class="muted" data-i18n>Listener values are configuration settings, not live endpoint checks. Resource timestamps are supplied by the API.</p>

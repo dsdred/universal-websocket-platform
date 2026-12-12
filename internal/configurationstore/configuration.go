@@ -122,6 +122,9 @@ func (r configurations) UpdateMetadata(workspaceID, id uint64, input configurati
 }
 
 func (r configurations) Delete(id uint64) error {
+	if err := r.guardRuntimeConfigurationDelete(id); err != nil {
+		return err
+	}
 	result, err := r.tx.ExecContext(r.ctx, "DELETE FROM configurations WHERE id=?", key(id))
 	return requireRow(result, err, configuration.ErrConfigurationNotFound)
 }

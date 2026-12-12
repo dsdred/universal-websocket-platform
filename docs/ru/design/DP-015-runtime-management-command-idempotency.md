@@ -745,3 +745,7 @@ Cancellation или indeterminate outcome никогда не разрешают
 re-execution. Runtime Lifecycle Owner остаётся единственным lifecycle decision
 maker, а truthful barrier resolution, recovery, retention, API mapping и
 production wiring остаются отдельной work.
+
+## Stop точной попытки пилота TASK-162
+
+В HTTP-пилоте [DP-028](DP-028-managed-runtime-pilot.md) канонический Stop intent дополнительно фиксирует обязательный expectedAttemptId. Команда старой попытки не останавливает её преемника. Изолированные примитивы и отложенная оркестрация сохраняют исходную область действия.

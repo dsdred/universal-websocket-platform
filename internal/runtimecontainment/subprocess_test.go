@@ -28,7 +28,7 @@ func TestContainmentHelper(t *testing.T) {
 	}
 	config := LocalConfig{
 		ExpectedDomain: os.Getenv("UWP_EXPECTED_DOMAIN"), RootDir: os.Getenv("UWP_ROOT"), ExpectedCanonicalRoot: os.Getenv("UWP_CANONICAL"),
-		ExpectedPhysicalRootIdentity: os.Getenv("UWP_PHYSICAL"), StorageAuthorityID: os.Getenv("UWP_AUTHORITY"),
+		ExpectedPhysicalRootIdentity: os.Getenv("UWP_PHYSICAL"), StorageAuthorityID: os.Getenv("UWP_AUTHORITY"), ExpectedExecutionScope: os.Getenv("UWP_EXEC_SCOPE"),
 	}
 	if os.Getenv("UWP_CRASH_CUT") != "" {
 		capability, acquired, _ := tryAcquire(domain)
@@ -78,7 +78,7 @@ func TestContainmentHelper(t *testing.T) {
 }
 
 func TestSubprocessRestartReadsExactPriorGeneration(t *testing.T) {
-	requireWindows(t)
+	requireNativeContainment(t)
 	domain := testDomain(t)
 	config := provisionForTest(t, domain, t.TempDir())
 	first := runHelper(t, domain, config)
@@ -97,7 +97,7 @@ func TestSubprocessRestartReadsExactPriorGeneration(t *testing.T) {
 }
 
 func TestSubprocessConcurrencyCrashRestartAndDomainIsolation(t *testing.T) {
-	requireWindows(t)
+	requireNativeContainment(t)
 	root := t.TempDir()
 	domain := testDomain(t)
 	config := provisionForTest(t, domain, root)
@@ -165,7 +165,7 @@ func TestSubprocessConcurrencyCrashRestartAndDomainIsolation(t *testing.T) {
 }
 
 func TestSubprocessCommittedBeforeAcknowledgementConvergesOnRestart(t *testing.T) {
-	requireWindows(t)
+	requireNativeContainment(t)
 	domain := testDomain(t)
 	config := provisionForTest(t, domain, t.TempDir())
 	command := helperCommand(domain, config, false)
@@ -194,7 +194,7 @@ func TestSubprocessCommittedBeforeAcknowledgementConvergesOnRestart(t *testing.T
 }
 
 func TestSubprocessProvisionalCrashCutsLeaveProvisionedEmpty(t *testing.T) {
-	requireWindows(t)
+	requireNativeContainment(t)
 	for _, cut := range []string{"guard", "candidate"} {
 		t.Run(cut, func(t *testing.T) {
 			domain := testDomain(t)
@@ -222,7 +222,7 @@ func TestSubprocessProvisionalCrashCutsLeaveProvisionedEmpty(t *testing.T) {
 }
 
 func TestSubprocessFailsClosedForMissingMismatchCopyReplacementAndCorruption(t *testing.T) {
-	requireWindows(t)
+	requireNativeContainment(t)
 	t.Run("missing", func(t *testing.T) {
 		domain := testDomain(t)
 		config := provisionForTest(t, domain, t.TempDir())
@@ -303,8 +303,12 @@ func TestSubprocessFailsClosedForMissingMismatchCopyReplacementAndCorruption(t *
 		if err := os.Rename(originalDirectory, relocatedDirectory); err != nil {
 			t.Fatal(err)
 		}
-		if output, err := exec.Command("cmd", "/c", "mklink", "/J", originalDirectory, relocatedDirectory).CombinedOutput(); err != nil {
-			t.Fatalf("create junction: %v: %s", err, output)
+		if runtime.GOOS == "windows" {
+			if output, err := exec.Command("cmd", "/c", "mklink", "/J", originalDirectory, relocatedDirectory).CombinedOutput(); err != nil {
+				t.Fatalf("create junction: %v: %s", err, output)
+			}
+		} else if err := os.Symlink(relocatedDirectory, originalDirectory); err != nil {
+			t.Fatal(err)
 		}
 		assertFatal(t, runHelper(t, domain, config))
 	})
@@ -385,7 +389,7 @@ func helperCommand(domain Domain, config LocalConfig, hold bool) *exec.Cmd {
 	command := exec.Command(os.Args[0], "-test.run=^TestContainmentHelper$")
 	command.Env = append(os.Environ(), helperMarker+"=1", "UWP_DOMAIN="+domain.text(), "UWP_EXPECTED_DOMAIN="+config.ExpectedDomain, "UWP_ROOT="+config.RootDir,
 		"UWP_CANONICAL="+config.ExpectedCanonicalRoot, "UWP_PHYSICAL="+config.ExpectedPhysicalRootIdentity,
-		"UWP_AUTHORITY="+config.StorageAuthorityID)
+		"UWP_AUTHORITY="+config.StorageAuthorityID, "UWP_EXEC_SCOPE="+config.ExpectedExecutionScope)
 	if hold {
 		command.Env = append(command.Env, "UWP_HOLD=1")
 	}
@@ -472,7 +476,7 @@ func rewriteCandidateAnchor(t *testing.T, path, root string) {
 }
 
 func TestMain(m *testing.M) {
-	if runtime.GOOS != "windows" && os.Getenv(helperMarker) == "1" {
+	if !supportedContainmentPlatform() && os.Getenv(helperMarker) == "1" {
 		os.Exit(2)
 	}
 	os.Exit(m.Run())

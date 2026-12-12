@@ -53,8 +53,8 @@ func TestPublicTypesExposeNoReleaseOrReacquireSurface(t *testing.T) {
 }
 
 func TestUnsupportedPlatformIsUnavailable(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("Windows has the real adapter")
+	if supportedContainmentPlatform() {
+		t.Skip("native containment adapter available")
 	}
 	domain, _ := ParseDomain(strings.Repeat("01", identitySize))
 	result := AcquireProcessContainment(domain, LocalConfig{ExpectedDomain: domain.text(), RootDir: t.TempDir(), ExpectedCanonicalRoot: "unused",
@@ -168,6 +168,13 @@ func requireWindows(t *testing.T) {
 	}
 }
 
+func requireNativeContainment(t *testing.T) {
+	t.Helper()
+	if !supportedContainmentPlatform() {
+		t.Skip("native containment adapter unavailable")
+	}
+}
+
 func testDomain(t *testing.T) Domain {
 	t.Helper()
 	candidate, err := newGeneration()
@@ -231,8 +238,12 @@ func provisionForTest(t *testing.T, domain Domain, root string) LocalConfig {
 	if err := db.Close(); err != nil {
 		t.Fatal(err)
 	}
+	scope, err := inspectExecutionScope()
+	if err != nil {
+		t.Fatal(err)
+	}
 	return LocalConfig{ExpectedDomain: domain.text(), RootDir: root, ExpectedCanonicalRoot: canonical,
-		ExpectedPhysicalRootIdentity: physical, StorageAuthorityID: authorityText(authority)}
+		ExpectedPhysicalRootIdentity: physical, StorageAuthorityID: authorityText(authority), ExpectedExecutionScope: scope}
 }
 
 func authorityText(value generation) string {

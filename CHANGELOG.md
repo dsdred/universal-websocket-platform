@@ -8,6 +8,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- Configuration Studio can prepare an explicit WSS Draft using TLS and API-key
+  Secret References. Dashboard can start its Published version, show the live
+  Runtime attempt and confirmed bind, and stop the exact attempt.
+
 - Dashboard can edit the selected Configuration name and description. Concurrent edits are reported before a stale save can overwrite them.
 
 - Dashboard links to the exact Draft in Configuration Studio. Opening the

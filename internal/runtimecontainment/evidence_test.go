@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/hex"
-	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -140,13 +139,13 @@ func TestGenerationEvidenceUnavailablePlatformAndNoAuthority(t *testing.T) {
 	var authority *ActiveAuthority
 	got := authority.ReadGeneration(context.Background(), domain, strings.Repeat("01", identitySize))
 	want := UnknownGuaranteeNotDeclared
-	if runtime.GOOS != "windows" {
+	if !supportedContainmentPlatform() {
 		want = UnknownUnsupportedTopology
 	}
 	if got.Kind() != EvidenceUnknown || got.Reason() != want {
 		t.Fatalf("absent authority: kind=%v reason=%q, want %q", got.Kind(), got.Reason(), want)
 	}
-	if runtime.GOOS != "windows" {
+	if !supportedContainmentPlatform() {
 		result := AcquireProcessContainment(domain, LocalConfig{})
 		if !result.IsUnavailable() {
 			t.Fatal("unsupported platform issued authority")

@@ -20,6 +20,7 @@ Universal WebSocket Platform — open-source платформа для созд�
 
 ### Configuration
 
+- [Кандидат TASK-162](../../tasks/TASK-162-RUNTIME-MANAGEMENT.md) подключает опубликованную конфигурацию к управляемому Runtime одного узла с WSS. Для пилота требуются native execution generation и долговечные записи команд и попыток. Recovery и replacement остаются будущими этапами. См. [DP-028](../design/DP-028-managed-runtime-pilot.md).
 - [TASK-161](../../tasks/TASK-161-OPERATOR-SECURITY.md) добавляет вход оператора в Control Service и автономную миграцию SQLite v2. Для локальной разработки используется HTTP на loopback. Профиль Internal Server использует HTTPS через прокси на том же узле. См. [ADR-0007](../adr/0007-operator-security.md).
 
 - [TASK-143](../../tasks/TASK-143-STYLED-CONFIRMATION-DIALOGS.md) опубликовала в PR #143 диалоги EN/RU для внутренних переходов и сброса правок Draft в Studio. Нативная защита при перезагрузке сохраняется. Приёмка Owner завершена, 6 из 6 ручных сценариев прошли на порту 18144.

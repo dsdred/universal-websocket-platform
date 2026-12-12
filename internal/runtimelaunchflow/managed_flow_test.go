@@ -791,3 +791,41 @@ func mustManagedFlow(t *testing.T, continuation StartClaimContinuation) *Managed
 	}
 	return managed
 }
+
+func TestGatedManagedRefusesLoadBeforeAndAfterOwnerClaim(t *testing.T) {
+	request := runtimelifecycle.NewStartRequest(testWorkspaceID, testConfiguration, testVersionID)
+	cause := errors.New("generation unavailable")
+	for _, failAt := range []int{1, 2} {
+		t.Run(itoa(failAt), func(t *testing.T) {
+			var calls, loads int
+			port := availablePort(t)
+			base := staticSource(port)
+			loader := configurationloader.New(sourceFunc(func(w, c, v uint64) (configurationloader.SourceObservation, error) {
+				loads++
+				return base.LoadExact(w, c, v)
+			}))
+			continuation := &recordingContinuation{}
+			owner := mustManagedOwner(t)
+			managed, err := NewGatedManaged(owner, loader, continuation,
+				func(_ context.Context, binding ManagedStartBinding) error {
+					calls++
+					if binding.ExecutionGeneration() != testGeneration {
+						t.Fatal("wrong execution generation")
+					}
+					if calls == failAt {
+						return cause
+					}
+					return nil
+				})
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, err = managed.StartManaged(context.Background(), request, testBinding(t))
+			if !errors.Is(err, cause) || loads != 0 || calls != failAt ||
+				continuation.calls.Load() != int32(failAt-1) {
+				t.Fatalf("denied path err=%v checks=%d loads=%d continuation=%d",
+					err, calls, loads, continuation.calls.Load())
+			}
+		})
+	}
+}

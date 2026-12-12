@@ -219,7 +219,55 @@ func TestControlServiceBinaryRestart(t *testing.T) {
 	}
 	stop(cmd, out, stopped)
 
+	containmentRoot := filepath.Join(dir, "containment")
+	if err := os.Mkdir(containmentRoot, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	descriptor, err := capture("runtime-containment", "init", containmentRoot)
+	if err != nil || !json.Valid(descriptor) {
+		t.Fatalf("offline containment init: %v", err)
+	}
+	if _, err := capture("runtime-containment", "init", containmentRoot); err == nil {
+		t.Fatal("containment reprovisioning succeeded")
+	}
+	descriptorPath := filepath.Join(dir, "containment.json")
+	env = append(env, runtimeDescriptorEnv+"="+descriptorPath)
+	if output, err := capture(); err == nil || !strings.Contains(string(output), "Runtime containment unavailable") {
+		t.Fatalf("startup with missing Runtime descriptor: %v %s", err, output)
+	}
+	if err := os.WriteFile(descriptorPath, descriptor, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	candidateAlias := filepath.Join(containmentRoot, "candidate-descriptor.json")
+	if err := os.Link(descriptorPath, candidateAlias); err != nil {
+		t.Fatal(err)
+	}
+	if output, err := capture(); err == nil || !strings.Contains(string(output), "Runtime containment unavailable") {
+		t.Fatalf("hard-linked Runtime descriptor accepted: %v %s", err, output)
+	}
+	if err := os.Remove(candidateAlias); err != nil {
+		t.Fatal(err)
+	}
 	cmd, out, stopped = start()
+	duplicateDB := filepath.Join(dir, "duplicate.sqlite")
+	if err := configurationstore.Initialize(ctx, duplicateDB); err != nil {
+		t.Fatal(err)
+	}
+	duplicateStore, err := configurationstore.Open(ctx, duplicateDB)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := duplicateStore.ConfigureOperator(ctx, verifier, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := duplicateStore.Close(); err != nil {
+		t.Fatal(err)
+	}
+	contender := exec.CommandContext(ctx, binary)
+	contender.Env = append(append([]string(nil), env...), "UWP_STORAGE_PATH="+duplicateDB)
+	if output, err := contender.CombinedOutput(); err == nil || !strings.Contains(string(output), "Runtime containment unavailable") {
+		t.Fatalf("second process showed Runtime authority: %v %s", err, output)
+	}
 	request("GET", workspaces, "", 401)
 	login()
 	second, reopenedHeaders := request("GET", configuration, "", 200)
@@ -236,7 +284,52 @@ func TestControlServiceBinaryRestart(t *testing.T) {
 	}
 	request("GET", "/", "", 200)
 	request("GET", "/dashboard", "", 200)
+
+	const runtimePath = configuration + "/runtime"
+	if status, _ := request("GET", runtimePath, "", 200); !strings.Contains(status, `"state":"stopped"`) {
+		t.Fatalf("new Configuration Runtime state = %s", status)
+	}
+	request("POST", runtimePath+"/start", `{"commandKey":"draft-start","versionId":"3"}`, 422)
+	request("PUT", versions+"/3/listener", `{"host":"127.0.0.1","port":19883}`, 200)
+	request("PUT", versions+"/3/listener/tls", `{"enabled":true,"certificateRef":"missing-cert","privateKeyRef":"missing-key","minVersion":"1.2"}`, 200)
+	request("PUT", versions+"/3/authentication", `{"enabled":true,"providers":[{"name":"key","type":"api-key","enabled":true,"priority":1,"apiKey":{"header":"X-API-Key","secretRef":"missing-api-key"}}]}`, 200)
+	request("POST", versions+"/3/publish", "", 200)
+
+	accepted, _ := request("POST", runtimePath+"/start", `{"commandKey":"runtime-proof","versionId":"3"}`, 202)
+	if !strings.Contains(accepted, `"state":"pending"`) {
+		t.Fatalf("Runtime claim not confirmed: %s", accepted)
+	}
+	commandURL := runtimePath + "/commands/start/runtime-proof"
+	deadline := time.Now().Add(4 * time.Second)
+	for {
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, origin+commandURL, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		res, err := client.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, err := io.ReadAll(res.Body)
+		res.Body.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if res.StatusCode == 200 {
+			if !strings.Contains(string(body), `"outcome":"failed"`) || !strings.Contains(string(body), `"reason":"secret_unavailable"`) {
+				t.Fatalf("Runtime preparation expected an exact safe failure: %s", body)
+			}
+			break
+		}
+		if res.StatusCode != 202 || time.Now().After(deadline) {
+			t.Fatalf("Runtime operation did not converge: %d %s", res.StatusCode, body)
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	request("POST", runtimePath+"/start", `{"commandKey":"runtime-proof","versionId":"3"}`, 200)
+
 	request("POST", "/logout", "", 204)
+	request("GET", runtimePath, "", 401)
 	request("GET", workspaces, "", 401)
 	stop(cmd, out, stopped)
 

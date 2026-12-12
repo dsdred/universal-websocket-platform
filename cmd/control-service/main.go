@@ -17,6 +17,7 @@ import (
 	"github.com/dsdred/universal-websocket-platform/internal/configurationstore"
 	"github.com/dsdred/universal-websocket-platform/internal/configurationstudio"
 	"github.com/dsdred/universal-websocket-platform/internal/operatorsecurity"
+	"github.com/dsdred/universal-websocket-platform/internal/runtimepilot"
 
 	httpserver "github.com/dsdred/universal-websocket-platform/internal/http"
 	applog "github.com/dsdred/universal-websocket-platform/internal/log"
@@ -29,6 +30,13 @@ func main() {
 }
 
 func run(args []string) (exitCode int) {
+	if len(args) == 3 && args[0] == "runtime-containment" && args[1] == "init" {
+		if err := provisionRuntimeContainment(args[2], os.Stdout); err != nil {
+			applog.New(os.Stderr, slog.LevelInfo).Error("Runtime containment provisioning failed")
+			return 1
+		}
+		return 0
+	}
 	cfg, err := config.Load()
 	if err != nil {
 		applog.New(os.Stdout, slog.LevelInfo).Error("invalid configuration", slog.String("error", err.Error()))
@@ -52,7 +60,7 @@ func run(args []string) (exitCode int) {
 	}
 	admin := len(args) == 2 && args[0] == "operator" && (args[1] == "init" || args[1] == "reset-password")
 	if len(args) != 0 && !admin {
-		logger.Error("usage: control-service [--init-storage | operator init | operator reset-password]")
+		logger.Error("usage: control-service [--init-storage | operator init | operator reset-password | runtime-containment init <absolute-root>]")
 		return 1
 	}
 	store, err := configurationstore.Open(context.Background(), path)
@@ -97,7 +105,28 @@ func run(args []string) (exitCode int) {
 		logger.Error("operator verifier is invalid; recover with operator reset-password")
 		return 1
 	}
-	server := httpserver.New(address, configurationstudio.RegisterRoutes, store.RegisterRoutes)
+	containment, err := configuredRuntimeContainment(context.Background())
+	if err != nil {
+		logger.Error("Runtime containment unavailable before startup")
+		return 1
+	}
+	if containment != nil {
+		if err := store.EnableRuntimeOperationalStorage(context.Background()); err != nil {
+			logger.Error("Runtime operational storage unavailable before startup")
+			return 1
+		}
+	}
+	dependencies, err := runtimeDependencies()
+	if err != nil {
+		logger.Error("Runtime resolver unavailable")
+		return 1
+	}
+	managed, err := runtimepilot.New(store, containment, dependencies)
+	if err != nil {
+		logger.Error("Runtime composition unavailable")
+		return 1
+	}
+	server := httpserver.New(address, configurationstudio.RegisterRoutes, store.RegisterRoutes, managed.RegisterRoutes)
 	server.Handler = gate.Protect(server.Handler)
 	logLevel := strings.ToLower(cfg.Log.Level.String())
 
@@ -110,38 +139,50 @@ func run(args []string) (exitCode int) {
 
 	signalContext, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	containmentLost := watchRuntimeContainment(signalContext, containment)
 
 	serverErrors := make(chan error, 1)
 	go func() {
 		serverErrors <- server.ListenAndServe()
 	}()
 
+	var serveExited bool
 	select {
 	case err := <-serverErrors:
-		if errors.Is(err, http.ErrServerClosed) {
-			return 0
+		serveExited = true
+		if err != nil && !errors.Is(err, http.ErrServerClosed) {
+			logger.Error("control service stopped", slog.String("error", err.Error()))
+			exitCode = 1
 		}
-
-		logger.Error("control service stopped", slog.String("error", err.Error()))
-		return 1
 	case <-signalContext.Done():
 		logger.Info("shutdown signal received", slog.String("service", "control-service"))
+	case <-containmentLost:
+		exitCode = 1
+		logger.Error("Runtime containment lost; stopping Control Service")
 	}
 
 	shutdownContext, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
 	defer cancel()
 
+	if err := managed.Shutdown(shutdownContext); err != nil {
+		logger.Error("Runtime shutdown outcome is unproved")
+		exitCode = 1
+	}
 	if err := server.Shutdown(shutdownContext); err != nil {
 		logger.Error("graceful shutdown failed", slog.String("error", err.Error()))
 		_ = server.Close()
 		return 1
 	}
 
-	if err := <-serverErrors; err != nil && !errors.Is(err, http.ErrServerClosed) {
-		logger.Error("control service stopped during shutdown", slog.String("error", err.Error()))
-		return 1
+	if !serveExited {
+		if err := <-serverErrors; err != nil && !errors.Is(err, http.ErrServerClosed) {
+			logger.Error("control service stopped during shutdown", slog.String("error", err.Error()))
+			return 1
+		}
 	}
 
-	logger.Info("control service stopped gracefully", slog.String("service", "control-service"))
-	return 0
+	if exitCode == 0 {
+		logger.Info("control service stopped gracefully", slog.String("service", "control-service"))
+	}
+	return exitCode
 }

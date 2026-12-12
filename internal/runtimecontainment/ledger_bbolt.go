@@ -5,7 +5,6 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"strings"
 	"time"
 
 	bolt "go.etcd.io/bbolt"
@@ -26,7 +25,7 @@ var (
 
 func openExistingProvisioned(domain Domain, d descriptor) (*bolt.DB, error) {
 	canonical, physical, err := inspectRoot(d.root)
-	if err != nil || !strings.EqualFold(canonical, d.canonicalRoot) || physical != d.physicalRoot {
+	if err != nil || !sameContainmentPath(canonical, d.canonicalRoot) || physical != d.physicalRoot {
 		return nil, errLedgerInvalid
 	}
 	path := ledgerPath(d.root, domain)
@@ -56,7 +55,7 @@ func openExistingProvisioned(domain Domain, d descriptor) (*bolt.DB, error) {
 	if err != nil {
 		return nil, err
 	}
-	if !strings.EqualFold(openedCanonical, expectedPath) {
+	if !sameContainmentPath(openedCanonical, expectedPath) {
 		return db, errLedgerInvalid
 	}
 	err = db.View(func(tx *bolt.Tx) error {
@@ -70,7 +69,7 @@ func openExistingProvisioned(domain Domain, d descriptor) (*bolt.DB, error) {
 
 func revalidateExistingProvisioned(db *bolt.DB, domain Domain, d descriptor) error {
 	canonical, physical, err := inspectRoot(d.root)
-	if err != nil || !strings.EqualFold(canonical, d.canonicalRoot) || physical != d.physicalRoot {
+	if err != nil || !sameContainmentPath(canonical, d.canonicalRoot) || physical != d.physicalRoot {
 		return errLedgerInvalid
 	}
 	path := ledgerPath(d.root, domain)
@@ -87,7 +86,7 @@ func revalidateExistingProvisioned(db *bolt.DB, domain Domain, d descriptor) err
 	if err != nil {
 		return err
 	}
-	if !strings.EqualFold(openedCanonical, expectedPath) {
+	if !sameContainmentPath(openedCanonical, expectedPath) {
 		return errLedgerInvalid
 	}
 	return db.View(func(tx *bolt.Tx) error {
@@ -98,7 +97,7 @@ func revalidateExistingProvisioned(db *bolt.DB, domain Domain, d descriptor) err
 func validateLedgerLocation(path, canonicalRoot string) (string, error) {
 	directoryCanonical, _, err := inspectRoot(filepath.Dir(path))
 	expectedDirectory := filepath.Join(canonicalRoot, "runtime-containment")
-	if err != nil || !strings.EqualFold(directoryCanonical, expectedDirectory) {
+	if err != nil || !sameContainmentPath(directoryCanonical, expectedDirectory) || !verifyLedgerMount(canonicalRoot, expectedDirectory, path) {
 		return "", errLedgerInvalid
 	}
 	return filepath.Join(expectedDirectory, filepath.Base(path)), nil

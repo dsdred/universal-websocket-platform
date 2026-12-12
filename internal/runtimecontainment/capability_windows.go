@@ -40,6 +40,9 @@ func validateHeld(capability heldCapability) bool {
 	return err == nil && event == uint32(windows.WAIT_TIMEOUT)
 }
 
+func inspectExecutionScope() (string, error)        { return "", nil }
+func verifyLedgerMount(string, string, string) bool { return true }
+
 func inspectRoot(path string) (canonical, physical string, err error) {
 	abs, err := filepath.Abs(path)
 	if err != nil {
@@ -76,6 +79,15 @@ func inspectFile(file *os.File) (string, string, error) {
 	}
 	identity, err := handleIdentity(windows.Handle(file.Fd()))
 	return strings.ToLower(canonical), identity, err
+}
+
+func validateDescriptorFile(file *os.File) error {
+	var info windows.ByHandleFileInformation
+	if err := windows.GetFileInformationByHandle(windows.Handle(file.Fd()), &info); err != nil ||
+		info.NumberOfLinks != 1 || info.FileAttributes&(windows.FILE_ATTRIBUTE_DIRECTORY|windows.FILE_ATTRIBUTE_REPARSE_POINT) != 0 {
+		return errInvalidDescriptor
+	}
+	return nil
 }
 
 func finalPath(handle windows.Handle) (string, error) {

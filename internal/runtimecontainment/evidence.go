@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/hex"
 	"errors"
-	"runtime"
 	"strings"
 )
 
@@ -77,7 +76,7 @@ func (a *ActiveAuthority) ReadGeneration(ctx context.Context, domain Domain, nam
 	if !valid || zeroIdentity(domain.value) {
 		return unknown(UnknownScopeMismatch)
 	}
-	if runtime.GOOS != "windows" {
+	if !supportedContainmentPlatform() {
 		return unknown(UnknownUnsupportedTopology)
 	}
 	if a == nil || a.keeper == nil {
@@ -124,7 +123,7 @@ func (a *ActiveAuthority) validateForEvidence() UnknownReason {
 		keeper.joinFatal()
 		return UnknownUnavailable
 	}
-	if !validateHeld(keeper.capability) || keeper.db == nil {
+	if !validateBoundary(keeper.capability, keeper.descriptor) || keeper.db == nil {
 		keeper.publishFatal()
 		return UnknownUnavailable
 	}

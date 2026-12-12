@@ -51,6 +51,10 @@ unsupported path types. Use one configured SQL connection, foreign_keys=ON,
 journal_mode=DELETE, synchronous=EXTRA and bounded lock waiting. Release the
 lock after the database closes. Runtime containment retains its separate ledger.
 
+## TASK-162 extension
+
+The Owner approved the v2-to-v3 extension of the existing database and transaction ownership for the bounded in-process Runtime pilot. Its operational identity and command records preserve the existing configuration codec and constraints and do not share the containment ledger. See [DP-028](../design/DP-028-managed-runtime-pilot.md).
+
 ## Consequences
 
 SQLite enforces relational invariants within an embedded deployment. bbolt

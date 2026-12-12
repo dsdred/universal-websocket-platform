@@ -376,6 +376,8 @@ Implementation must not begin before focused design resolves at least:
 5. recovery and reconciliation after Control Service termination;
 6. operational error reporting and redaction.
 
+Owner-approved TASK-162 admits only the bounded initial Start, Stop and observation pilot after its specific §19 proofs. See [DP-028](../design/DP-028-managed-runtime-pilot.md) for admission, crash fencing and explicit deferrals.
+
 Process isolation, automatic restart, scheduling, and clustering remain later decisions and are not prerequisites for the initial in-process single-node implementation.
 
 ## 20. Decision

@@ -25,7 +25,7 @@ func (s *Store) OperatorVerifier(ctx context.Context) (string, error) {
 		if err != nil {
 			return err
 		}
-		if version != operatorSchemaVersion {
+		if version != operatorSchemaVersion && version != runtimeSchemaVersion {
 			return ErrOperatorUninitialized
 		}
 		return tx.QueryRowContext(ctx, "SELECT verifier FROM operator_security WHERE id=1").Scan(&verifier)
@@ -49,7 +49,7 @@ func (s *Store) ConfigureOperator(ctx context.Context, verifier string, reset bo
 		}
 		switch {
 		case reset:
-			if version != operatorSchemaVersion {
+			if version != operatorSchemaVersion && version != runtimeSchemaVersion {
 				return ErrOperatorUninitialized
 			}
 			result, err := tx.ExecContext(ctx, "UPDATE operator_security SET verifier=?, revision=revision+1 WHERE id=1", verifier)

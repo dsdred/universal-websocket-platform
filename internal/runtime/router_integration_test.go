@@ -226,8 +226,15 @@ func TestRuntimeProductionCompositionUsesTransactionalDispatcher(t *testing.T) {
 		t.Fatalf("Read() = (%v, %q), want text %q", messageType, got, payload)
 	}
 
+	// Keep the peer reading so it can acknowledge the Host's closing handshake.
+	peerClosed := connection.CloseRead(ctx)
 	if err := runtimeHost.Stop(ctx); err != nil {
 		t.Fatalf("Runtime Host Stop() error = %v", err)
+	}
+	select {
+	case <-peerClosed.Done():
+	case <-ctx.Done():
+		t.Fatal("Host shutdown did not close the WebSocket")
 	}
 	if got := manager.State(); got != sessionmanager.StateClosed {
 		t.Fatalf("Session Manager state after Runtime Stop = %v, want Closed", got)

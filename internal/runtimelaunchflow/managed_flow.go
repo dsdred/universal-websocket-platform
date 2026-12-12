@@ -145,8 +145,9 @@ const (
 // unmanaged New construction and Start semantics remain unchanged; only this
 // construction carries the managed seam.
 type ManagedFlow struct {
-	flow         *Flow
-	continuation StartClaimContinuation
+	flow              *Flow
+	continuation      StartClaimContinuation
+	validateExecution func(context.Context, ManagedStartBinding) error
 }
 
 // NewManaged constructs one immutable managed Runtime launch Flow bound to
@@ -166,6 +167,25 @@ func NewManaged(
 		return nil, err
 	}
 	return &ManagedFlow{flow: flow, continuation: continuation}, nil
+}
+
+// NewGatedManaged additionally validates execution authority before the Owner
+// claim and after Continue, immediately before loading the exact version.
+func NewGatedManaged(
+	owner *runtimelifecycle.Owner,
+	loader *configurationloader.Loader,
+	continuation StartClaimContinuation,
+	validateExecution func(context.Context, ManagedStartBinding) error,
+) (*ManagedFlow, error) {
+	if validateExecution == nil {
+		return nil, ErrInvalidManagedBinding
+	}
+	flow, err := NewManaged(owner, loader, continuation)
+	if err != nil {
+		return nil, err
+	}
+	flow.validateExecution = validateExecution
+	return flow, nil
 }
 
 // StartManaged validates one per-invocation ManagedStartBinding, prepares the
@@ -208,6 +228,16 @@ func (m *ManagedFlow) StartManaged(
 		return runtimelifecycle.StartOutcome{}, ErrInvalidManagedBinding
 	}
 
+	if m.validateExecution != nil {
+		if err := m.validateExecution(ctx, binding); err != nil {
+			if signalErr := invokeStartNoClaimSafely(m.continuation, context.WithoutCancel(ctx),
+				binding, runtimeorchestrationbinding.StartNoClaimRejected); signalErr != nil {
+				return runtimelifecycle.StartOutcome{}, signalErr
+			}
+			return runtimelifecycle.StartOutcome{}, err
+		}
+	}
+
 	preparation, err := m.flow.owner.PrepareStart(request)
 	if err != nil {
 		cause := runtimeorchestrationbinding.StartNoClaimRejected
@@ -236,6 +266,16 @@ func (m *ManagedFlow) StartManaged(
 	}
 	switch outcome {
 	case StartClaimContinue:
+		if m.validateExecution != nil {
+			if err := m.validateExecution(postClaimCtx, binding); err != nil {
+				return m.convergeBlocked(postClaimCtx, preparation, err)
+			}
+		}
+		if m.validateExecution != nil {
+			return m.flow.startPreparedWithContext(postClaimCtx, preparation, func() error {
+				return m.validateExecution(postClaimCtx, binding)
+			})
+		}
 		return m.flow.startPreparedWithContext(postClaimCtx, preparation)
 	case StartClaimStopConverged:
 		return m.flow.owner.Start(postClaimCtx, preparation, runtimelifecycle.PreparationResult{})

@@ -43,6 +43,9 @@ var (
 	//go:embed assets/dashboard.js
 	dashboardJS []byte
 
+	//go:embed assets/runtime-dashboard.js
+	runtimeDashboardJS []byte
+
 	//go:embed assets/branding/viking-128.png
 	vikingPNG []byte
 
@@ -67,6 +70,7 @@ func RegisterRoutes(router chi.Router) {
 	router.Get("/configuration-studio/control.css", serveAsset("text/css; charset=utf-8", controlCSS))
 	router.Get("/configuration-studio/configuration-name.js", serveAsset("text/javascript; charset=utf-8", configurationNameJS))
 	router.Get("/configuration-studio/dashboard.js", serveAsset("text/javascript; charset=utf-8", dashboardJS))
+	router.Get("/configuration-studio/runtime-dashboard.js", serveAsset("text/javascript; charset=utf-8", runtimeDashboardJS))
 	router.Get("/configuration-studio/studio.css", serveAsset("text/css; charset=utf-8", studioCSS))
 	router.Get("/configuration-studio/studio.js", serveAsset("text/javascript; charset=utf-8", studioJS))
 	router.Get("/favicon.ico", serveBrandAsset("image/vnd.microsoft.icon", faviconICO))

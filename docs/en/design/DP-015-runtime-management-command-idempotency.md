@@ -746,3 +746,7 @@ or an indeterminate outcome never authorizes blind re-execution. Runtime
 Lifecycle Owner remains the sole lifecycle decision maker, while truthful
 barrier resolution, recovery, retention, API mapping, and production wiring
 remain separate work.
+
+## TASK-162 exact-attempt pilot Stop
+
+For the [DP-028](DP-028-managed-runtime-pilot.md) HTTP pilot Stop, the canonical intent additionally binds mandatory expectedAttemptId. An old attempt command never stops a successor. Existing isolated primitive contracts and deferred orchestration operations retain their original scope.
