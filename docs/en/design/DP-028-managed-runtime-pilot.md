@@ -3,7 +3,7 @@
 [Russian version](../../ru/design/DP-028-managed-runtime-pilot.md)
 
 - **Design Status:** Approved by the Owner for TASK-162.
-- **Implementation Status:** Implemented in the TASK-162 candidate. See the [task record](../../tasks/TASK-162-RUNTIME-MANAGEMENT.md) for verified scope and acceptance.
+- **Implementation Status:** Implemented and published in TASK-162. See the [task record](../../tasks/TASK-162-RUNTIME-MANAGEMENT.md) for verified scope and acceptance.
 - **Scope:** initial single-node in-process Start, Stop, Runtime observation and exact command result.
 
 ## 1. Production admission
@@ -193,3 +193,46 @@ validates live authority through [DP-023](DP-023-runtime-process-containment-boo
 A process-local token or a SQLite lock released by application code cannot
 substitute for the approved capability or prove termination. All DP-022
 guarantees still apply.
+
+## TASK-163 recovery deployment (approved, in progress)
+
+Recovery requires the storage provenance described in [ADR-0006](../adr/0006-persistent-configuration-storage.md).
+For a new deployment, create the database with `--init-storage` in the
+protected operational directory. For an existing TASK-162 database, shut
+down the service and establish independent continuity from trusted deployment
+history before accepting the original file for upgrade. Record the observed
+native identity with `control-service runtime-storage observe` using the
+deployment's `UWP_STORAGE_PATH` and `UWP_RUNTIME_CONTAINMENT_DESCRIPTOR`.
+This command acquires the store lock without opening SQLite. It reports facts
+about the file it inspected. The administrator must confirm the known history
+before recording the expectation in protected deployment configuration.
+
+Use a separate restricted service identity with write access to the database
+and its rollback journal and with no rights to replace the database or any
+ancestor. For example, on WSL2/ext4 the administrator can own the database in an
+administrator-owned sticky directory while providing the service group write
+access. On NTFS, the service needs file write and journal creation and cleanup
+rights, with no database delete or parent delete-child permission. Keep the
+containment descriptor outside the mutable data directory and protect it from
+service changes. Verify those permissions and preserve the original database
+and valid journal through upgrade. Invalidate qualification on known mount
+changes, including remounts. On WSL2, a recycled legacy kernel mount ID can
+hide a change if protected deployment maintenance was bypassed.
+
+The Recovery startup wiring and the v3-to-v4 migration have their own acceptance
+gates. The existing pilot remains at the TASK-162 Runtime behavior until those
+gates have passed.
+
+### Recovery observation
+
+The existing operator-only Runtime GET may return a `recovery` object for
+qualified v4 storage. `verified_release` records a confirmed Recovery
+release. `deferred` means the current admission check is closed. An optional
+`historicalAttemptId` and `historicalBasis` describe the prior Attempt and
+remain separate from the current Attempt, Running Version and confirmed
+listener. Dashboard renders the distinction in English and Russian.
+
+Refresh, command observation and restoration of the operator session use
+read-only requests. Start requires an explicit operator action, a Published
+version and open admission. Stop targets the exact current eligible Attempt.
+The admission cut still rechecks the relevant facts independently of the GET.

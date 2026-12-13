@@ -40,16 +40,17 @@ type commandOutput struct {
 }
 
 type runtimeOutput struct {
-	InstanceID     runtimeconfigload.RuntimeInstanceID `json:"instanceId,omitempty"`
-	AttemptID      runtimeconfigload.LaunchAttemptID   `json:"attemptId,omitempty"`
-	State          string                              `json:"state"`
-	AttemptVersion string                              `json:"attemptVersionId,omitempty"`
-	RunningVersion string                              `json:"runningVersionId,omitempty"`
-	Address        string                              `json:"address,omitempty"`
-	Protocol       string                              `json:"protocol,omitempty"`
-	Blocked        bool                                `json:"blocked"`
-	Reason         string                              `json:"reason,omitempty"`
-	LastCommand    *commandOutput                      `json:"lastCommand,omitempty"`
+	InstanceID     runtimeconfigload.RuntimeInstanceID       `json:"instanceId,omitempty"`
+	AttemptID      runtimeconfigload.LaunchAttemptID         `json:"attemptId,omitempty"`
+	State          string                                    `json:"state"`
+	AttemptVersion string                                    `json:"attemptVersionId,omitempty"`
+	RunningVersion string                                    `json:"runningVersionId,omitempty"`
+	Address        string                                    `json:"address,omitempty"`
+	Protocol       string                                    `json:"protocol,omitempty"`
+	Blocked        bool                                      `json:"blocked"`
+	Reason         string                                    `json:"reason,omitempty"`
+	LastCommand    *commandOutput                            `json:"lastCommand,omitempty"`
+	Recovery       *configurationstore.RuntimeRecoveryStatus `json:"recovery,omitempty"`
 }
 
 // RegisterRoutes adds the control resources. The TASK-161 Gate must wrap the
@@ -184,6 +185,22 @@ func (c *Controller) writeCommand(w http.ResponseWriter, command configurationst
 }
 
 func (c *Controller) read(w http.ResponseWriter, r *http.Request, scope configurationstore.RuntimeScope) {
+	before, err := c.store.ReadRuntimeProjectionStamp(r.Context(), scope)
+	if err != nil {
+		writeRuntimeError(w, err)
+		return
+	}
+	writeObservation := func(out runtimeOutput) {
+		after, err := c.store.ReadRuntimeProjectionStamp(r.Context(), scope)
+		if err != nil {
+			writeRuntimeError(w, err)
+			return
+		}
+		if before != after {
+			out = runtimeOutput{State: "unknown", Blocked: true, Reason: "runtime_status_changed"}
+		}
+		httpapi.WriteJSON(w, http.StatusOK, out)
+	}
 	id, err := c.store.RuntimeIdentity(r.Context(), scope)
 	if err != nil {
 		writeRuntimeError(w, err)
@@ -198,7 +215,7 @@ func (c *Controller) read(w http.ResponseWriter, r *http.Request, scope configur
 		if authorityErr != nil {
 			out.Blocked, out.Reason = true, "admission_unavailable"
 		}
-		httpapi.WriteJSON(w, http.StatusOK, out)
+		writeObservation(out)
 		return
 	}
 	view, err := c.identity.ReadRuntimeInstance(id)
@@ -213,17 +230,32 @@ func (c *Controller) read(w http.ResponseWriter, r *http.Request, scope configur
 			return
 		}
 	}
+	scope.InstanceID = id
+	recovery, recoveryAvailable, err := c.store.ObserveRuntimeRecovery(r.Context(), scope)
+	if err != nil {
+		writeRuntimeError(w, err)
+		return
+	}
+	out.Recovery = recovery
+	if !recoveryAvailable {
+		out.Blocked = true
+	}
 	out.State = string(view.ActualState())
 	if out.State == "claimed" {
 		out.State = "starting"
 	}
 	if authorityErr != nil {
 		out.Blocked, out.Reason, out.State = true, "admission_unavailable", "unknown"
+	} else if !recoveryAvailable {
+		out.Reason, out.State = "recovery_deferred", "unknown"
 	} else if out.Blocked {
 		out.Reason, out.State = "unresolved_prior_execution", "unknown"
 	}
 	viewAttempt, active := view.ActiveAttempt()
-	if active {
+	if !active && recovery != nil && recovery.State == "verified_release" && recovery.CurrentRelease && recoveryAvailable && authorityErr == nil {
+		out.State = "stopped"
+	}
+	if active && (recovery == nil || !out.Blocked) {
 		history, err := c.identity.ReadLaunchAttemptHistory(id)
 		if err != nil {
 			writeRuntimeError(w, err)
@@ -262,6 +294,9 @@ func (c *Controller) read(w http.ResponseWriter, r *http.Request, scope configur
 	if exists {
 		command := c.commandProjection(last)
 		out.LastCommand = &command
+		if command.State == "pending" && command.Operation == "start" && !active {
+			out.Blocked, out.Reason = true, "runtime_command_pending"
+		}
 		if command.State == "unknown" {
 			out.Blocked = true
 			if out.Reason == "" {
@@ -269,7 +304,7 @@ func (c *Controller) read(w http.ResponseWriter, r *http.Request, scope configur
 			}
 		}
 	}
-	httpapi.WriteJSON(w, http.StatusOK, out)
+	writeObservation(out)
 }
 
 func writeRuntimeError(w http.ResponseWriter, err error) {

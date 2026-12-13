@@ -20,6 +20,8 @@ func checkSchema(ctx context.Context, tx *sql.Tx) error {
 		definition += operatorSchema
 	case runtimeSchemaVersion:
 		definition += operatorSchema + runtimeSchema
+	case recoverySchemaVersion:
+		definition += operatorSchema + runtimeInstanceSchema + recoveryAttemptsSchema() + runtimeCommandSchema + recoveryRecordsSchema
 	default:
 		return errors.New("unsupported configuration database schema")
 	}

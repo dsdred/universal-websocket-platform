@@ -10,13 +10,21 @@ import (
 const runtimeSchemaVersion = 3
 
 //go:embed runtime_schema.sql
-var runtimeSchema string
+var runtimeInstanceSchema string
 
-// RuntimeOperationalStorage reports whether the open database has Runtime facts.
+//go:embed runtime_attempt_schema.sql
+var runtimeAttemptSchema string
+
+//go:embed runtime_command_schema.sql
+var runtimeCommandSchema string
+
+var runtimeSchema = runtimeInstanceSchema + runtimeAttemptSchema + runtimeCommandSchema
+
+// RuntimeOperationalStorage reports whether the Runtime command path is enabled.
 func (s *Store) RuntimeOperationalStorage(ctx context.Context) (bool, error) {
 	return execute(ctx, s, func(repos repositories) (bool, error) {
 		version, err := readSchemaVersion(ctx, repos.configurations.repository.tx)
-		return version == runtimeSchemaVersion, err
+		return version == runtimeSchemaVersion || (version == recoverySchemaVersion && s.nativeRuntime.Load() != nil), err
 	})
 }
 
@@ -31,6 +39,8 @@ func (s *Store) EnableRuntimeOperationalStorage(ctx context.Context) error {
 		switch version {
 		case runtimeSchemaVersion:
 			return nil
+		case recoverySchemaVersion:
+			return ErrRuntimeBlocked
 		case operatorSchemaVersion:
 		default:
 			return ErrOperatorUninitialized

@@ -30,12 +30,19 @@ const RuntimeDashboard = (() => {
     if (scope !== selected) return;
     const value = scope.value;
     const commands = pending(scope.path);
+    const pendingStart = value?.lastCommand?.operation === "start" && value.lastCommand.state === "pending";
+    const pendingStop = value?.lastCommand?.operation === "stop" && value.lastCommand.state === "pending";
+    const barrierMessage = {
+      recovery_deferred: "Recovery deferred",
+      runtime_status_changed: "Runtime status changed. Refresh Runtime.",
+      runtime_command_pending: "Start is already pending.",
+    };
     start.disabled = scope.busy || !scope.published || !value || value.blocked ||
-      !["stopped", "failed"].includes(value.state) || commands.size > 0;
+      !["stopped", "failed"].includes(value.state) || pendingStart || commands.size > 0;
     const ready = value?.state === "running" && value.runningVersionId;
     const blocksStop = value?.blocked && !(ready && value.reason === "unresolved_command");
     stop.disabled = (scope.busy && !scope.observingStart) || !value?.instanceId || !value.attemptId || blocksStop ||
-      !["starting", "launching", "running", "failed"].includes(value.state) || commands.has("stop") ||
+      !["starting", "launching", "running", "failed"].includes(value.state) || pendingStop || commands.has("stop") ||
       (!ready && commands.has("start") && !commands.get("start").confirmed);
     refresh.disabled = scope.busy;
     const rows = [
@@ -47,10 +54,18 @@ const RuntimeDashboard = (() => {
       ["Attempt version ID", value?.attemptVersionId],
       ["Confirmed bind", value?.address],
       ["Protocol", value?.protocol?.toUpperCase()],
-      ["Admission barrier", value?.blocked && message(value.reason || "unresolved_command")],
+      ["Admission barrier", value?.blocked && message(barrierMessage[value.reason] || value.reason || "unresolved_command")],
       ["Last command", value?.lastCommand && message("{0} · {1}", message(value.lastCommand.operation), message(value.lastCommand.outcome || value.lastCommand.state))],
       ["Last command reason", value?.lastCommand?.reason && message(value.lastCommand.reason)],
     ];
+    if (value?.recovery) {
+      rows.push(["Recovery status", message(value.recovery.state === "verified_release" ? "Recovery verified" : "Recovery deferred")]);
+      if (value.recovery.historicalAttemptId) {
+        rows.push(["Historical Attempt ID", value.recovery.historicalAttemptId]);
+        const recovered = value.recovery.historicalBasis === "RecoveryReconciled";
+        rows.push(["Historical outcome", message(recovered ? "Attempt reconciled after process loss" : "Owner shutdown confirmed")]);
+      }
+    }
     facts.replaceChildren();
     for (const [label, value] of rows) {
       const term = document.createElement("dt"), description = document.createElement("dd");

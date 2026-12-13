@@ -2,7 +2,7 @@
 
 ## Status
 
-In Progress. Latest evidence is in the matching Recovery Evidence Envelope.
+Completed at P10. [PR #175](https://github.com/dsdred/universal-websocket-platform/pull/175) merged as `c0cf45651baded3ede7d87116dbd710293119613`. The Recovery Evidence Envelope retains the historical verification and acceptance record.
 
 ## Task Contract
 

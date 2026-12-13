@@ -60,7 +60,7 @@ func New(store *configurationstore.Store, authority *runtimecontainmentcompositi
 	if err != nil {
 		return nil, err
 	}
-	return &Controller{store: store, authority: authority, identity: runtimeidentity.NewDurableStore(store),
+	return &Controller{store: store, authority: authority, identity: runtimeidentity.NewDurableStore(store.RuntimeOwnerBackend()),
 		boundary: boundary, dependencies: dependencies, operationalStorage: operationalStorage,
 		instances: make(map[runtimeconfigload.RuntimeInstanceID]*instance)}, nil
 }
