@@ -58,12 +58,31 @@ func run(args []string) (exitCode int) {
 		logger.Info("configuration storage initialized")
 		return 0
 	}
-	admin := len(args) == 2 && args[0] == "operator" && (args[1] == "init" || args[1] == "reset-password")
-	if len(args) != 0 && !admin {
-		logger.Error("usage: control-service [--init-storage | operator init | operator reset-password | runtime-containment init <absolute-root>]")
+	if len(args) == 2 && args[0] == "runtime-storage" && args[1] == "observe" {
+		if err := observeRuntimeStorage(path, os.Stdout); err != nil {
+			logger.Error("operational storage identity unavailable")
+			return 1
+		}
+		return 0
+	}
+	deployment, err := configuredRecoveryDeployment()
+	if err != nil {
+		logger.Error("invalid Runtime recovery deployment")
 		return 1
 	}
-	store, err := configurationstore.Open(context.Background(), path)
+	if len(args) == 2 && args[0] == "runtime-storage" && args[1] == "migrate" {
+		if err := deployment.migrate(context.Background(), path); err != nil {
+			logger.Error("Runtime recovery migration failed", slog.String("error", err.Error()))
+			return 1
+		}
+		return 0
+	}
+	admin := len(args) == 2 && args[0] == "operator" && (args[1] == "init" || args[1] == "reset-password")
+	if len(args) != 0 && !admin {
+		logger.Error("usage: control-service [--init-storage | operator init | operator reset-password | runtime-containment init <absolute-root> | runtime-storage observe|migrate]")
+		return 1
+	}
+	store, err := deployment.open(context.Background(), path)
 	if err != nil {
 		logger.Error("could not open configuration storage", slog.String("error", err.Error()))
 		return 1
@@ -105,12 +124,33 @@ func run(args []string) (exitCode int) {
 		logger.Error("operator verifier is invalid; recover with operator reset-password")
 		return 1
 	}
-	containment, err := configuredRuntimeContainment(context.Background())
+	containment, authority, err := configuredRuntimeContainment(context.Background())
 	if err != nil {
 		logger.Error("Runtime containment unavailable before startup")
 		return 1
 	}
-	if containment != nil {
+	recoveryStorage, err := store.RuntimeRecoveryStorage(context.Background())
+	if err != nil {
+		logger.Error("Runtime storage schema unavailable")
+		return 1
+	}
+	if recoveryStorage {
+		if deployment == nil || authority == nil {
+			logger.Error("Runtime recovery requires qualified deployment and containment")
+			return 1
+		}
+		summary, err := store.RecoverLegacyAtStartup(context.Background(), path, deployment.descriptor, deployment.storage, authority)
+		if err != nil {
+			logger.Error("Runtime recovery startup unavailable")
+			return 1
+		}
+		if err := store.AttachNativeRuntime(context.Background(), path, deployment.descriptor, deployment.storage, authority); err != nil {
+			logger.Error("Runtime native admission unavailable")
+			return 1
+		}
+		logger.Info("Runtime legacy recovery assessed", slog.Int("clean", summary.Clean),
+			slog.Int("released", summary.Released), slog.Int("deferred", summary.Deferred))
+	} else if containment != nil {
 		if err := store.EnableRuntimeOperationalStorage(context.Background()); err != nil {
 			logger.Error("Runtime operational storage unavailable before startup")
 			return 1

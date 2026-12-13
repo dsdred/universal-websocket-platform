@@ -8,6 +8,7 @@ import (
 	"crypto/rand"
 	"crypto/tls"
 	"crypto/x509"
+	"database/sql"
 	"encoding/json"
 	"encoding/pem"
 	"io"
@@ -29,6 +30,9 @@ import (
 	"github.com/coder/websocket"
 	"github.com/dsdred/universal-websocket-platform/internal/configurationstore"
 	"github.com/dsdred/universal-websocket-platform/internal/operatorsecurity"
+	"github.com/dsdred/universal-websocket-platform/internal/runtimeconfigload"
+	"github.com/dsdred/universal-websocket-platform/internal/runtimecontainment"
+	"github.com/dsdred/universal-websocket-platform/internal/runtimeidentity"
 )
 
 const oldAPI = "runtime-previous-test-key"
@@ -88,14 +92,27 @@ func TestManagedRuntimeExternalWSS(t *testing.T) {
 		"UWP_HTTP_PORT="+strings.Split(address, ":")[1], "UWP_OPERATOR_ORIGIN="+origin,
 		runtimeDescriptorEnv+"="+filepath.Join(dir, "descriptor.json"), "UWP_RUNTIME_SECRETS_ROOT="+secretRoot,
 		"UWP_RUNTIME_SECRETS_MANIFEST="+filepath.Join(dir, "secrets.json"))
+	observeStorage := exec.CommandContext(ctx, binary, "runtime-storage", "observe")
+	observeStorage.Env = env
+	expectedStorage, err := observeStorage.Output()
+	if err != nil {
+		t.Fatalf("independent operational identity before v3 startup: %v", err)
+	}
 	jar, err := cookiejar.New(nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	client := &http.Client{Jar: jar, Timeout: 2 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	serviceBinary := binary
+	if stock := os.Getenv("UWP_TASK163_STOCK_BINARY"); stock != "" {
+		if !filepath.IsAbs(stock) {
+			t.Fatal("stock TASK-162 binary path must be absolute")
+		}
+		serviceBinary = stock
+	}
 	launch := func(enableContainment bool) (*os.Process, <-chan error, *bytes.Buffer) {
 		t.Helper()
-		cmd := exec.CommandContext(ctx, binary)
+		cmd := exec.CommandContext(ctx, serviceBinary)
 		for _, variable := range env {
 			if enableContainment || !strings.HasPrefix(variable, runtimeDescriptorEnv+"=") {
 				cmd.Env = append(cmd.Env, variable)
@@ -429,12 +446,187 @@ func TestManagedRuntimeExternalWSS(t *testing.T) {
 	_ = run(second, "start", "independent-after-crash", `"versionId":"2"`)
 	echo(mustConnect(portTwo, newAPI), websocket.MessageText, []byte("independent after crash"))
 	shutdown(process, stopped, output)
+	serviceBinary = binary
+	env = append(env, runtimeStorageExpectationEnv+"="+strings.TrimSpace(string(expectedStorage)))
+	migrate := exec.CommandContext(ctx, binary, "runtime-storage", "migrate")
+	migrate.Env = env
+	if result, err := migrate.CombinedOutput(); err != nil {
+		t.Fatalf("qualified v4 migration command: %v %s", err, result)
+	}
+	process, stopped, output = launch(true)
+	request("GET", first+"/runtime", "", 401)
+	signIn()
+	probe, err := net.Listen("tcp", "127.0.0.1:"+strconv.Itoa(portOne))
+	if err != nil {
+		t.Fatalf("Recovery startup implicitly started a Runtime: %v", err)
+	}
+	_ = probe.Close()
+	assertRecovery := func(historical string) {
+		t.Helper()
+		var view struct {
+			State, AttemptID, RunningVersionID, Address string
+			Blocked                                     bool
+			Recovery                                    struct{ State, HistoricalAttemptID, HistoricalBasis string }
+		}
+		if err := json.Unmarshal(request("GET", first+"/runtime", "", 200), &view); err != nil ||
+			view.State != "stopped" || view.Blocked || view.AttemptID != "" || view.RunningVersionID != "" ||
+			view.Address != "" || view.Recovery.State != "verified_release" || view.Recovery.HistoricalAttemptID != historical ||
+			view.Recovery.HistoricalBasis != "RecoveryReconciled" {
+			t.Fatalf("Recovery observation mixed historical and current state: %#v %v", view, err)
+		}
+	}
+	assertRecovery(beforeCrash.AttemptID)
+	deletion := request("DELETE", first, "", 409)
+	if !bytes.Contains(deletion, []byte("runtime_instance_assigned")) {
+		t.Fatalf("v4 did not preserve configuration Delete response: %s", deletion)
+	}
+	recoveredStart := run(first, "start", "explicit-after-recovery", `"versionId":"3","instanceId":"`+beforeCrash.InstanceID+`"`)
+	if recoveredStart.InstanceID != beforeCrash.InstanceID || recoveredStart.AttemptID == beforeCrash.AttemptID {
+		t.Fatalf("explicit start did not retain Instance and allocate a new Attempt: %#v", recoveredStart)
+	}
+	recoveredSocket := mustConnect(portOne, newAPI)
+	echo(recoveredSocket, websocket.MessageText, []byte("explicit after Recovery"))
+	echo(recoveredSocket, websocket.MessageBinary, []byte{0, 128, 255})
+	run(first, "stop", "explicit-after-recovery-stop", `"instanceId":"`+recoveredStart.InstanceID+`","expectedAttemptId":"`+recoveredStart.AttemptID+`"`)
+	shutdown(process, stopped, output)
+	var summary struct {
+		Message                   string `json:"msg"`
+		Clean, Released, Deferred int
+	}
+	for _, line := range bytes.Split(output.Bytes(), []byte{'\n'}) {
+		if json.Unmarshal(line, &summary) == nil && summary.Message == "Runtime legacy recovery assessed" {
+			break
+		}
+	}
+	if summary.Message != "Runtime legacy recovery assessed" || summary.Clean < 2 || summary.Released != 1 || summary.Deferred != 0 {
+		t.Fatalf("unexpected recovery startup summary: %s", output)
+	}
+	process, stopped, output = launch(true)
+	signIn()
+	nativeReplay := request("POST", first+"/runtime/start", `{"commandKey":"explicit-after-recovery","versionId":"3"}`, 200)
+	if !bytes.Contains(nativeReplay, []byte(recoveredStart.AttemptID)) {
+		t.Fatalf("native result replay changed the original Attempt: %s", nativeReplay)
+	}
+	secondV4 := run(first, "start", "v4-reopen", `"versionId":"3","instanceId":"`+beforeCrash.InstanceID+`"`)
+	if secondV4.InstanceID != beforeCrash.InstanceID || secondV4.AttemptID == recoveredStart.AttemptID {
+		t.Fatalf("qualified native restart lost stable identity: %#v", secondV4)
+	}
+	echo(mustConnect(portOne, newAPI), websocket.MessageText, []byte("native v4 reopened"))
+	run(first, "stop", "v4-reopen-stop", `"instanceId":"`+secondV4.InstanceID+`","expectedAttemptId":"`+secondV4.AttemptID+`"`)
+	crashed := make(map[string]bool)
+	var latestRecovered string
+	for cycle := 1; cycle <= 2; cycle++ {
+		crashKey := "v4-native-crash-" + strconv.Itoa(cycle)
+		nativeCrash := run(first, "start", crashKey, `"versionId":"3","instanceId":"`+beforeCrash.InstanceID+`"`)
+		if nativeCrash.InstanceID != beforeCrash.InstanceID || crashed[nativeCrash.AttemptID] {
+			t.Fatalf("native crash cycle reused identity incorrectly: %#v", nativeCrash)
+		}
+		crashed[nativeCrash.AttemptID] = true
+		if err := process.Kill(); err != nil {
+			t.Fatal(err)
+		}
+		<-stopped
+		process, stopped, output = launch(true)
+		signIn()
+		nativeReplay = request("POST", first+"/runtime/start", `{"commandKey":"`+crashKey+`","versionId":"3"}`, 200)
+		if !bytes.Contains(nativeReplay, []byte(nativeCrash.AttemptID)) {
+			t.Fatalf("native crash changed successful historical Start result: %s", nativeReplay)
+		}
+		probe, err = net.Listen("tcp", "127.0.0.1:"+strconv.Itoa(portOne))
+		if err != nil {
+			t.Fatalf("native Recovery implicitly started a Runtime: %v", err)
+		}
+		_ = probe.Close()
+		assertRecovery(nativeCrash.AttemptID)
+		latestRecovered = nativeCrash.AttemptID
+	}
+	if browser := os.Getenv("UWP_TASK162_BROWSER"); browser != "" {
+		runRuntimeBrowser(t, ctx, browser, origin, password, portOne, func() {
+			connection := mustConnect(portOne, newAPI)
+			echo(connection, websocket.MessageText, []byte("Chrome explicit Start after Recovery"))
+			echo(connection, websocket.MessageBinary, []byte{0, 128, 255})
+		}, latestRecovered)
+	}
+	lastRun := run(first, "start", "v4-after-native-recovery", `"versionId":"3","instanceId":"`+beforeCrash.InstanceID+`"`)
+	if lastRun.InstanceID != beforeCrash.InstanceID || crashed[lastRun.AttemptID] {
+		t.Fatalf("native crash recovery lost stable identity: %#v", lastRun)
+	}
+	echo(mustConnect(portOne, newAPI), websocket.MessageBinary, []byte{66, 0, 255})
+	run(first, "stop", "v4-after-native-recovery-stop", `"instanceId":"`+lastRun.InstanceID+`","expectedAttemptId":"`+lastRun.AttemptID+`"`)
+	shutdown(process, stopped, output)
+	var config runtimecontainment.LocalConfig
+	var expectation runtimecontainment.OperationalStorageIdentity
+	if err := json.Unmarshal(descriptor, &config); err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(expectedStorage, &expectation); err != nil {
+		t.Fatal(err)
+	}
+	recovered, err := configurationstore.OpenQualifiedOperationalStorage(ctx, db, config, expectation)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer recovered.Close()
+	aggregate, err := recovered.ReadRuntimeAggregate(runtimeconfigload.RuntimeInstanceID(beforeCrash.InstanceID))
+	if err != nil || len(aggregate.Attempts) == 0 {
+		t.Fatalf("no recovered original Runtime: %#v %v", aggregate, err)
+	}
+	var interrupted bool
+	nativeInterrupted := 0
+	for _, attempt := range aggregate.Attempts {
+		if string(attempt.ID) == beforeCrash.AttemptID && attempt.TerminalBasis == runtimeidentity.TerminalCompletionRecoveryReconciled {
+			interrupted = true
+		}
+		if crashed[string(attempt.ID)] && attempt.TerminalBasis == runtimeidentity.TerminalCompletionRecoveryReconciled {
+			nativeInterrupted++
+		}
+	}
+	last := aggregate.Attempts[len(aggregate.Attempts)-1]
+	if !interrupted || nativeInterrupted != len(crashed) || string(last.ID) != lastRun.AttemptID || last.TerminalBasis != runtimeidentity.TerminalCompletionOwnerShutdownCompleted {
+		t.Fatalf("startup recovery or explicit v4 Owner lost exact Attempt history: %#v", aggregate.Attempts)
+	}
+	if err := recovered.Close(); err != nil {
+		t.Fatal(err)
+	}
+	damaged, err := sql.Open("sqlite", db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	removed, err := damaged.ExecContext(ctx, `DELETE FROM runtime_v4_command_results WHERE instance_id=?
+		AND operation='stop' AND command_key='v4-after-native-recovery-stop'`, beforeCrash.InstanceID)
+	closeErr := damaged.Close()
+	if err != nil || closeErr != nil {
+		t.Fatalf("prepare deliberately incomplete native provenance: %v %v", err, closeErr)
+	}
+	count, err := removed.RowsAffected()
+	if err != nil || count != 1 {
+		t.Fatalf("expected one test provenance row to be removed: %d %v", count, err)
+	}
+	process, stopped, output = launch(true)
+	signIn()
+	var deferred struct {
+		State, AttemptID, RunningVersionID string
+		Blocked                            bool
+		Recovery                           struct{ State, HistoricalAttemptID string }
+	}
+	if err := json.Unmarshal(request("GET", first+"/runtime", "", 200), &deferred); err != nil || !deferred.Blocked ||
+		deferred.State != "unknown" || deferred.AttemptID != "" || deferred.RunningVersionID != "" ||
+		deferred.Recovery.State != "deferred" || deferred.Recovery.HistoricalAttemptID != "" {
+		t.Fatalf("unproved native scope presented qualified facts: %#v %v", deferred, err)
+	}
+	request("POST", first+"/runtime/start", `{"commandKey":"blocked-after-damage","versionId":"3"}`, 503)
+	independent := run(second, "start", "v4-independent-after-damage", `"versionId":"2"`)
+	echo(mustConnect(portTwo, newAPI), websocket.MessageText, []byte("independent v4 scope remained available"))
+	run(second, "stop", "v4-independent-after-damage-stop", `"instanceId":"`+independent.InstanceID+`","expectedAttemptId":"`+independent.AttemptID+`"`)
+	shutdown(process, stopped, output)
 }
 
-func runRuntimeBrowser(t *testing.T, ctx context.Context, browser, origin, password string, port int, checkWSS func()) {
+func runRuntimeBrowser(t *testing.T, ctx context.Context, browser, origin, password string, port int, checkWSS func(), recoveredAttempt ...string) {
 	t.Helper()
 	dir := t.TempDir()
-	ui := exec.CommandContext(ctx, "node", "testdata/runtime-browser.js", browser, origin, strconv.Itoa(port), dir)
+	args := []string{"testdata/runtime-browser.js", browser, origin, strconv.Itoa(port), dir}
+	args = append(args, recoveredAttempt...)
+	ui := exec.CommandContext(ctx, "node", args...)
 	ui.Env = append(os.Environ(), "UWP_TEST_OPERATOR_PASSWORD="+password)
 	output := new(bytes.Buffer)
 	ui.Stdout, ui.Stderr = output, output

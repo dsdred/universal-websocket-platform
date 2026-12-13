@@ -19,6 +19,13 @@ func (s *Store) UpdateRuntimeAggregate(id runtimeconfigload.RuntimeInstanceID, a
 	ctx := context.Background()
 	return inTransaction(ctx, s, func(tx *sql.Tx) error {
 		r := repository{ctx: ctx, tx: tx}
+		version, err := readSchemaVersion(ctx, tx)
+		if err != nil {
+			return err
+		}
+		if version == recoverySchemaVersion {
+			return ErrRuntimeBlocked
+		}
 		before, err := r.readRuntimeAggregate(id)
 		if err != nil {
 			return err

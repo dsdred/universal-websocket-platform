@@ -3,7 +3,7 @@
 const { spawn } = require("node:child_process");
 const { existsSync, readFileSync, writeFileSync } = require("node:fs");
 const path = require("node:path");
-const [browser, origin, port, dir] = process.argv.slice(2);
+const [browser, origin, port, dir, recoveredAttempt] = process.argv.slice(2);
 
 const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 async function waitFor(label, check, duration = 10000) {
@@ -37,9 +37,15 @@ async function main() {
     });
     let sequence = 0;
     const pending = new Map();
+    const mutations = [];
     socket.addEventListener("message", ({ data }) => {
       const result = JSON.parse(data);
       pending.get(result.id)?.(result);
+      const request = result.method === "Network.requestWillBeSent" && result.params.request;
+      if (request?.method === "POST") {
+        const match = new URL(request.url).pathname.match(/\/runtime\/(start|stop)$/);
+        if (match) mutations.push(match[1]);
+      }
     });
     const call = (method, params) => new Promise((resolve, reject) => {
       const id = ++sequence;
@@ -83,6 +89,49 @@ async function main() {
     await fill("operator-password", process.env.UWP_TEST_OPERATOR_PASSWORD);
     await evaluate('document.querySelector("form").requestSubmit()');
     await until("Authenticated Dashboard", visible("workspace"));
+    const selectLabel = async (id, label) => {
+      const value = await until(label, "Array.from(" + field(id) + "?.options || []).find(o => o.textContent.includes(" +
+        JSON.stringify(label) + "))?.value");
+      await fill(id, value, "change");
+    };
+    await call("Network.enable");
+    if (recoveredAttempt) {
+      await call("Page.navigate", { url: origin + "/dashboard" });
+      await selectLabel("workspace", "External WSS");
+      await selectLabel("configuration", "First Runtime");
+      const history = field("runtime-facts") + '?.textContent.includes(' + JSON.stringify(recoveredAttempt) + ')';
+      await until("English Recovery history", history + " && " +
+        field("runtime-facts") + '?.textContent.includes("Recovery status")');
+      await until("Only Start enabled following Recovery", enabled("runtime-start") + " && " + field("runtime-stop") + ".disabled");
+      await click("control-language");
+      await until("Russian Recovery status", field("runtime-facts") + '?.textContent.includes("Восстановление подтверждено")');
+      await click("runtime-refresh");
+      await until("Refresh is read-only and history remains", enabled("runtime-refresh") + " && " + history);
+      const runtimePath = "/api/v1/workspaces/1/configurations/1/runtime";
+      const unknownKey = "0123456789abcdef0123456789abcdef";
+      await evaluate("sessionStorage.setItem(" + JSON.stringify(runtimePath) + "," +
+        JSON.stringify(JSON.stringify([["start", { key: unknownKey, confirmed: false }]])) + ")");
+      await call("Page.navigate", { url: origin + "/dashboard" });
+      await selectLabel("workspace", "External WSS");
+      await selectLabel("configuration", "First Runtime");
+      await until("Unknown command translated without mutation", field("runtime-status") +
+        '?.textContent.includes("Результат команды неизвестен · запуск · ' + unknownKey + '")');
+      await evaluate("sessionStorage.removeItem(" + JSON.stringify(runtimePath) + ")");
+      await call("Page.navigate", { url: origin + "/dashboard" });
+      await selectLabel("workspace", "External WSS");
+      await selectLabel("configuration", "First Runtime");
+      if (mutations.length !== 0) throw new Error("Observation repeated a Runtime mutation: " + mutations.join(","));
+      await click("runtime-start");
+      await until("Confirmed new WSS listener", field("runtime-facts") + '?.textContent.includes("127.0.0.1:' + port + '") && ' + history);
+      writeFileSync(path.join(dir, "running"), "");
+      await waitFor("external WSS Echo", () => existsSync(path.join(dir, "echoed")));
+      await click("runtime-stop");
+      await until("Runtime confirmed stopped in Russian", enabled("runtime-start") + " && " +
+        field("runtime-facts") + '?.textContent.includes("остановлен")');
+      if (mutations.join(",") !== "start,stop") throw new Error("Unexpected Runtime mutation sequence: " + mutations.join(","));
+      console.log("Chrome Recovery EN/RU, read-only Refresh, explicit Start, external WSS text/binary Echo and Stop passed.");
+      return;
+    }
     await call("Page.navigate", { url: origin + "/" });
     await until("Authenticated Studio", enabled("create-draft-only"));
     await fill("workspace-name", "Browser WSS");
@@ -103,11 +152,6 @@ async function main() {
     await click("confirmation-accept");
     await until("Published", field("flow-status") + '?.textContent.includes("version published")');
     await call("Page.navigate", { url: origin + "/dashboard" });
-    const selectLabel = async (id, label) => {
-      const value = await until(label, "Array.from(" + field(id) + "?.options || []).find(o => o.textContent.includes(" +
-        JSON.stringify(label) + "))?.value");
-      await fill(id, value, "change");
-    };
     await selectLabel("workspace", "Browser WSS");
     await selectLabel("configuration", "Browser Echo");
     await click("runtime-start");

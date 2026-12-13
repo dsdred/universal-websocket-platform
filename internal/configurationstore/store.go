@@ -17,6 +17,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	_ "modernc.org/sqlite"
 )
@@ -33,6 +34,7 @@ type Store struct {
 	closed           bool
 	mutex            sync.Mutex
 	runtimeCommandMu sync.Mutex
+	nativeRuntime    atomic.Pointer[nativeRuntimeOwner]
 	runtimePermits   map[runtimeCommandIdentity]*RuntimeCommandPermit
 	conn             *sql.Conn
 	db               *sql.DB
@@ -42,7 +44,7 @@ type Store struct {
 
 // Initialize creates and validates a new, exclusively created database.
 func Initialize(ctx context.Context, path string) error {
-	store, err := open(ctx, path, true)
+	store, err := open(ctx, path, true, nil)
 	if err != nil {
 		return err
 	}
@@ -51,10 +53,10 @@ func Initialize(ctx context.Context, path string) error {
 
 // Open opens and validates an existing database under an exclusive process lock.
 func Open(ctx context.Context, path string) (*Store, error) {
-	return open(ctx, path, false)
+	return open(ctx, path, false, nil)
 }
 
-func open(ctx context.Context, path string, initialize bool) (_ *Store, resultErr error) {
+func open(ctx context.Context, path string, initialize bool, qualify func(*os.File) error) (_ *Store, resultErr error) {
 	canonical, err := localPath(path, initialize)
 	if err != nil {
 		return nil, err
@@ -83,9 +85,18 @@ func open(ctx context.Context, path string, initialize bool) (_ *Store, resultEr
 	if err := lockFile(file); err != nil {
 		return nil, fmt.Errorf("acquire configuration database ownership: %w", err)
 	}
-	if !initialize {
-		if err := checkHeader(file); err != nil {
+	if qualify != nil {
+		if err := qualify(file); err != nil {
 			return nil, err
+		}
+	}
+	if !initialize {
+		version, err := readHeaderVersion(file)
+		if err != nil {
+			return nil, err
+		}
+		if version == recoverySchemaVersion && qualify == nil {
+			return nil, errOperationalStorageIdentity
 		}
 	}
 
@@ -109,6 +120,11 @@ func open(ctx context.Context, path string, initialize bool) (_ *Store, resultEr
 	}
 	if !os.SameFile(info, opened) {
 		return nil, errors.New("configuration database changed while opening")
+	}
+	if qualify != nil {
+		if err := qualify(file); err != nil {
+			return nil, err
+		}
 	}
 	if _, err := store.conn.ExecContext(ctx, "PRAGMA busy_timeout=1000; PRAGMA foreign_keys=ON; PRAGMA synchronous=EXTRA;"); err != nil {
 		return nil, err
@@ -154,18 +170,21 @@ func localPath(path string, initialize bool) (string, error) {
 	return resolved, nil
 }
 
-func checkHeader(file *os.File) error {
+func readHeaderVersion(file *os.File) (int, error) {
 	var header [100]byte
 	if _, err := file.ReadAt(header[:], 0); err != nil {
-		return fmt.Errorf("read configuration database header: %w", err)
+		return 0, fmt.Errorf("read configuration database header: %w", err)
 	}
 	if !bytes.Equal(header[:16], []byte("SQLite format 3\x00")) || binary.BigEndian.Uint32(header[68:72]) != applicationID {
-		return errors.New("file is not a UWP configuration database")
+		return 0, errors.New("file is not a UWP configuration database")
 	}
-	if version := binary.BigEndian.Uint32(header[60:64]); version != schemaVersion && version != operatorSchemaVersion && version != runtimeSchemaVersion {
-		return fmt.Errorf("unsupported configuration database schema %d", version)
+	version := binary.BigEndian.Uint32(header[60:64])
+	switch version {
+	case schemaVersion, operatorSchemaVersion, runtimeSchemaVersion, recoverySchemaVersion:
+		return int(version), nil
+	default:
+		return 0, fmt.Errorf("unsupported configuration database schema %d", version)
 	}
-	return nil
 }
 
 func (s *Store) prepareSchema(ctx context.Context, initialize bool) error {
@@ -217,16 +236,20 @@ func (s *Store) prepareSchema(ctx context.Context, initialize bool) error {
 		if integrity != "ok" {
 			return errors.New("configuration database failed integrity_check")
 		}
-		rows, err := tx.QueryContext(ctx, "PRAGMA foreign_key_check")
-		if err != nil {
-			return err
-		}
-		defer rows.Close()
-		if rows.Next() {
-			return errors.New("configuration database has broken parent references")
-		}
-		return rows.Err()
+		return checkForeignKeys(ctx, tx)
 	})
+}
+
+func checkForeignKeys(ctx context.Context, tx *sql.Tx) error {
+	rows, err := tx.QueryContext(ctx, "PRAGMA foreign_key_check")
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	if rows.Next() {
+		return errors.New("configuration database has broken parent references")
+	}
+	return rows.Err()
 }
 
 func inTransaction(ctx context.Context, s *Store, fn func(*sql.Tx) error) error {

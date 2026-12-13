@@ -55,6 +55,55 @@ lock after the database closes. Runtime containment retains its separate ledger.
 
 The Owner approved the v2-to-v3 extension of the existing database and transaction ownership for the bounded in-process Runtime pilot. Its operational identity and command records preserve the existing configuration codec and constraints and do not share the containment ledger. See [DP-028](../design/DP-028-managed-runtime-pilot.md).
 
+## TASK-163 extension
+
+The Owner approved a bounded SQLite v4 upgrade for Runtime Recovery. Deployment
+provenance is required before automatic reconciliation. The protected deployment
+configuration carries an independent expectation for the exact containment
+deployment and domain, approved local storage root and physical SQLite file.
+Compare that expectation with the actual file under the exclusive lock before
+opening it for the upgrade. Application identity, schema, integrity and the
+ledger generation chain continue to establish their existing facts.
+
+For new storage, the deployment administrator records the native identity from
+the newly and exclusively initialized file in the protected configuration. For
+an existing v3 deployment, the administrator must establish continuity from a
+trusted provisioning or upgrade history independently of the SQLite contents.
+A supported upgrade preserves the original physical file and keeps the prior
+service stopped during the handoff. The deployment keeps the database, its
+journal and their path ancestry protected from unauthorized changes. The
+service identity and untrusted identities must be unable to replace the database
+path or its ancestors. Authorized path, file or mount changes require exclusive
+maintenance, including stopping the service, invalidating the old expectation
+and qualifying the new deployment state before Runtime admission. Maintain this
+namespace stability for the life of the SQL connection, which opens by path.
+Path equality checks alone cannot prove which object the SQL driver opened.
+
+Windows requires local fixed NTFS, matching root and volume/file identity and
+creation time, and ordinary paths with no reparse points. WSL2 requires the
+qualified boot and network namespace, ext4 and a matching mount and file handle
+that includes the inode generation. Reject hard links and unverifiable identity
+on both platforms. A known restore, copy, replacement or breach invalidates
+automatic admission until trusted qualification. A same-file administrative
+overwrite, volume rollback or coordinated restore of trusted local sources
+can escape these checks. The pilot makes no freshness guarantee for those cases.
+
+The upgrade preserves configuration history, credentials, operational identity,
+command history and the existing ETag contract. SQLite migrations are atomic.
+The Containment Ledger continues to own execution authority and has an
+independent transaction boundary.
+
+For a migration or v4 service launch, the deployment administrator injects the
+independently established identity as a JSON value in
+`UWP_RUNTIME_STORAGE_EXPECTATION` through the protected launch configuration.
+The service account must have no authority to alter that launch configuration
+or the protected containment descriptor. The value identifies the original
+operational file after trusted qualification. The service verifies the file
+it actually holds. `runtime-storage observe` supplies evidence for the
+administrator, and `runtime-storage migrate` requires the existing independent
+expectation with the previous service stopped. An alternate invocation with
+caller-selected environment is outside the trusted deployment history.
+
 ## Consequences
 
 SQLite enforces relational invariants within an embedded deployment. bbolt

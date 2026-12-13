@@ -51,9 +51,10 @@ type RuntimeCommand struct {
 // RuntimeCommandPermit is live only in the Store that committed the claim.
 // Observation and replay cannot construct it.
 type RuntimeCommandPermit struct {
-	store    *Store
-	identity runtimeCommandIdentity
-	request  RuntimeCommandRequest
+	store             *Store
+	identity          runtimeCommandIdentity
+	request           RuntimeCommandRequest
+	nativeIncarnation string
 }
 
 type runtimeCommandIdentity struct {
@@ -105,12 +106,22 @@ func validCommandKey(value string) bool {
 func (s *Store) ClaimRuntimeCommand(ctx context.Context, request RuntimeCommandRequest, inspect ...func(configurationversion.ConfigurationVersion) error) (RuntimeCommand, error) {
 	s.runtimeCommandMu.Lock()
 	defer s.runtimeCommandMu.Unlock()
+	if owner := s.nativeRuntime.Load(); owner != nil {
+		return owner.claimCommand(ctx, request, inspect...)
+	}
 	operation, valid := request.operation()
 	if !valid {
 		return RuntimeCommand{}, ErrRuntimeScope
 	}
 	command, err := execute(ctx, s, func(repos repositories) (RuntimeCommand, error) {
 		r := repos.configurations.repository
+		schemaVersion, err := readSchemaVersion(r.ctx, r.tx)
+		if err != nil {
+			return RuntimeCommand{}, err
+		}
+		if schemaVersion != runtimeSchemaVersion {
+			return RuntimeCommand{}, ErrRuntimeBlocked
+		}
 		instance, err := r.resolveRuntimeScope(request.Scope)
 		if err != nil {
 			return RuntimeCommand{}, err
@@ -177,14 +188,20 @@ func (s *Store) ClaimRuntimeCommand(ctx context.Context, request RuntimeCommandR
 	if err != nil || !command.NewClaim {
 		return command, err
 	}
+	return s.publishRuntimePermit(request, command, ""), nil
+}
+
+// publishRuntimePermit is called only with runtimeCommandMu held and after
+// proof of the exact newly committed command.
+func (s *Store) publishRuntimePermit(request RuntimeCommandRequest, command RuntimeCommand, nativeIncarnation string) RuntimeCommand {
 	if s.runtimePermits == nil {
 		s.runtimePermits = make(map[runtimeCommandIdentity]*RuntimeCommandPermit)
 	}
 	request.Scope.InstanceID = command.InstanceID
 	identity := runtimeCommandIdentity{instance: command.InstanceID, operation: command.Operation, key: command.Key}
-	permit := &RuntimeCommandPermit{store: s, identity: identity, request: request}
+	permit := &RuntimeCommandPermit{store: s, identity: identity, request: request, nativeIncarnation: nativeIncarnation}
 	s.runtimePermits[identity], command.permit = permit, permit
-	return command, nil
+	return command
 }
 
 func (s *Store) hasLiveRuntimeStart(instance runtimeconfigload.RuntimeInstanceID) bool {
@@ -211,7 +228,7 @@ func (r repository) resolveRuntimeScope(scope RuntimeScope) (runtimeconfigload.R
 	if err != nil {
 		return "", err
 	}
-	if version != runtimeSchemaVersion {
+	if version != runtimeSchemaVersion && version != recoverySchemaVersion {
 		return "", ErrRuntimeBlocked
 	}
 	var instance runtimeconfigload.RuntimeInstanceID
@@ -293,13 +310,19 @@ func (s *Store) RuntimeCommand(ctx context.Context, scope RuntimeScope, operatio
 	})
 }
 
+const runtimeCommandFacts = `SELECT operation, command_key, claim_generation, start_version,
+	coalesce(expected_attempt, ''), coalesce(start_attempt, ''),
+	coalesce(outcome, ''), coalesce(outcome_reason, ''), coalesce(outcome_attempt, '') FROM runtime_commands`
+
 func (r repository) readRuntimeCommand(instance runtimeconfigload.RuntimeInstanceID, operation, commandKey string) (RuntimeCommand, error) {
-	result := RuntimeCommand{InstanceID: instance, Operation: operation, Key: commandKey}
+	row := r.tx.QueryRowContext(r.ctx, runtimeCommandFacts+" WHERE instance_id=? AND operation=? AND command_key=?", instance, operation, commandKey)
+	return scanRuntimeCommand(row, instance)
+}
+
+func scanRuntimeCommand(row scanner, instance runtimeconfigload.RuntimeInstanceID) (RuntimeCommand, error) {
+	result := RuntimeCommand{InstanceID: instance}
 	var version []byte
-	err := r.tx.QueryRowContext(r.ctx, `SELECT claim_generation, start_version, coalesce(expected_attempt, ''), coalesce(start_attempt, ''),
-		coalesce(outcome, ''), coalesce(outcome_reason, ''), coalesce(outcome_attempt, '')
-		FROM runtime_commands WHERE instance_id=? AND operation=? AND command_key=?`,
-		instance, operation, commandKey).Scan(&result.Generation, &version, &result.ExpectedAttempt, &result.StartAttempt, &result.Outcome, &result.Reason, &result.Attempt)
+	err := row.Scan(&result.Operation, &result.Key, &result.Generation, &version, &result.ExpectedAttempt, &result.StartAttempt, &result.Outcome, &result.Reason, &result.Attempt)
 	if err == nil && version != nil {
 		result.VersionID, err = decodeKey(version)
 	}
@@ -308,7 +331,7 @@ func (r repository) readRuntimeCommand(instance runtimeconfigload.RuntimeInstanc
 
 func (r repository) guardRuntimeConfigurationDelete(id uint64) error {
 	version, err := readSchemaVersion(r.ctx, r.tx)
-	if err != nil || version != runtimeSchemaVersion {
+	if err != nil || (version != runtimeSchemaVersion && version != recoverySchemaVersion) {
 		return err
 	}
 	var assigned bool
@@ -332,6 +355,13 @@ func (s *Store) CompleteRuntimeCommand(ctx context.Context, permit *RuntimeComma
 	if !valid || !outcome.valid() || (operation == "stop" && outcome.Attempt != "" && outcome.Attempt != request.ExpectedAttempt) {
 		return RuntimeCommand{}, ErrRuntimeScope
 	}
+	owner := s.nativeRuntime.Load()
+	if permit.nativeIncarnation != "" {
+		if owner == nil || !owner.authority.MatchesOperationalDeployment(ctx, owner.config) {
+			return RuntimeCommand{}, ErrRuntimeBlocked
+		}
+	}
+	var attempted bool
 	completed, err := execute(ctx, s, func(repos repositories) (RuntimeCommand, error) {
 		r := repos.configurations.repository
 		instance, err := r.resolveRuntimeScope(request.Scope)
@@ -340,6 +370,27 @@ func (s *Store) CompleteRuntimeCommand(ctx context.Context, permit *RuntimeComma
 		}
 		if instance == "" {
 			return RuntimeCommand{}, ErrRuntimeScope
+		}
+		if permit.nativeIncarnation != "" {
+			if err := owner.checkStorageIdentity(); err != nil {
+				return RuntimeCommand{}, err
+			}
+			if err := r.checkNativeOwnerState(instance, request.Generation); err != nil {
+				return RuntimeCommand{}, err
+			}
+			var matched bool
+			err := r.tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM runtime_v4_command_origins
+				WHERE instance_id=? AND operation=? AND command_key=? AND issuer_generation=? AND issuer_incarnation=?)`,
+				instance, operation, request.Key, request.Generation, permit.nativeIncarnation).Scan(&matched)
+			if err != nil {
+				return RuntimeCommand{}, err
+			}
+			if !matched {
+				return RuntimeCommand{}, ErrRuntimeConflict
+			}
+			if err := owner.root.RevalidateCurrentObservation(owner.current); err != nil {
+				return RuntimeCommand{}, err
+			}
 		}
 		command, err := r.readRuntimeCommand(instance, operation, request.Key)
 		if err != nil {
@@ -367,9 +418,38 @@ func (s *Store) CompleteRuntimeCommand(ctx context.Context, permit *RuntimeComma
 		if err := requireRow(result, err, ErrRuntimeConflict); err != nil {
 			return RuntimeCommand{}, err
 		}
+		if permit.nativeIncarnation != "" {
+			_, err := r.tx.ExecContext(ctx, `INSERT INTO runtime_v4_command_results
+				VALUES (?, ?, ?, ?, ?)`, instance, operation, request.Key, request.Generation, permit.nativeIncarnation)
+			if err != nil {
+				return RuntimeCommand{}, err
+			}
+			if err := r.updateNativeOwnerState(instance, request.Generation); err != nil {
+				return RuntimeCommand{}, err
+			}
+			if err := owner.root.RevalidateCurrentObservation(owner.current); err != nil {
+				return RuntimeCommand{}, err
+			}
+		}
+		attempted = true
 		command.Outcome, command.Reason, command.Attempt = outcome.Outcome, outcome.Reason, outcome.Attempt
 		return command, nil
 	})
+	if permit.nativeIncarnation != "" && (err == nil || attempted) {
+		confirmed, readErr := owner.confirmNativeCompletion(ctx, request, operation, permit.nativeIncarnation, outcome)
+		if readErr != nil {
+			return RuntimeCommand{}, errors.Join(err, readErr)
+		}
+		completed, err = confirmed, nil
+	}
+	if err == nil && permit.nativeIncarnation != "" {
+		if !owner.authority.MatchesOperationalDeployment(ctx, owner.config) {
+			return RuntimeCommand{}, ErrRuntimeBlocked
+		}
+		if err := owner.root.RevalidateCurrentObservation(owner.current); err != nil {
+			return RuntimeCommand{}, err
+		}
+	}
 	if err == nil {
 		delete(s.runtimePermits, permit.identity)
 	}

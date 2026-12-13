@@ -27,21 +27,23 @@ func provisionRuntimeContainment(root string, output io.Writer) error {
 	return json.NewEncoder(output).Encode(descriptor)
 }
 
-func configuredRuntimeContainment(ctx context.Context) (*runtimecontainmentcomposition.GenerationGate, error) {
+func configuredRuntimeContainment(ctx context.Context) (*runtimecontainmentcomposition.GenerationGate, *runtimecontainment.ActiveAuthority, error) {
 	path, configured := os.LookupEnv(runtimeDescriptorEnv)
 	if !configured {
-		return nil, nil
+		return nil, nil, nil
 	}
 	descriptor, err := readRuntimeDescriptor(path)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	domain, err := runtimecontainment.ParseDomain(descriptor.ExpectedDomain)
 	if err != nil {
-		return nil, errRuntimeDescriptor
+		return nil, nil, errRuntimeDescriptor
 	}
-	return runtimecontainmentcomposition.NewGenerationGate(ctx, domain,
-		runtimecontainment.AcquireProcessContainment(domain, descriptor))
+	result := runtimecontainment.AcquireProcessContainment(domain, descriptor)
+	gate, err := runtimecontainmentcomposition.NewGenerationGate(ctx, domain, result)
+	authority, _ := result.Authority()
+	return gate, authority, err
 }
 
 func readRuntimeDescriptor(path string) (runtimecontainment.LocalConfig, error) {

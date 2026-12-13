@@ -1,6 +1,8 @@
 # Task Records
 
-[TASK-162 — Runtime Management](TASK-162-RUNTIME-MANAGEMENT.md) — candidate and acceptance evidence.
+[TASK-163 — Runtime Recovery](TASK-163-RUNTIME-RECOVERY-ARCHITECTURE.md) — approved architecture and Slice A intake.
+
+[TASK-162 — Runtime Management](TASK-162-RUNTIME-MANAGEMENT.md) — completed at P10, PR #175.
 
 [TASK-161 — Operator Security](TASK-161-OPERATOR-SECURITY.md) — In Progress.
 

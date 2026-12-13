@@ -1,6 +1,6 @@
 # Текущее состояние
 
-Кандидат [TASK-162](../docs/tasks/TASK-162-RUNTIME-MANAGEMENT.md) подключает
+Опубликованная [TASK-162](../docs/tasks/TASK-162-RUNTIME-MANAGEMENT.md) подключает
 один узел Control Service к управляемому in-process Runtime. Защищённые
 Start, Stop, Runtime status и результат точной команды используют SQLite v3,
 эксклюзивную execution generation Windows/Linux и локальный crash barrier.
