@@ -33,6 +33,15 @@ import (
 // A published safe projection must hide the endpoint, query, and secret material. One empty WSS text frame produces one upstream GET.
 // A later nonempty GET frame is typed not_sent and does not add a request. Empty and nonempty binary frames are typed not_sent and do not add a request. Explicit Stop does not replay.
 func TestManagedRuntimeOutboundGETOneShot(t *testing.T) {
+	testManagedRuntimeOutboundGETOneShot(t, "native-outbound-get-basic-secret")
+}
+
+func TestManagedRuntimeOutboundGETOneShotEmptyBasicPassword(t *testing.T) {
+	testManagedRuntimeOutboundGETOneShot(t, "")
+}
+
+func testManagedRuntimeOutboundGETOneShot(t *testing.T, basicPass string) {
+	t.Helper()
 	privateIP := recoveryOutboundPrivateIPv4(t)
 	dir := t.TempDir()
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
@@ -51,12 +60,12 @@ func TestManagedRuntimeOutboundGETOneShot(t *testing.T) {
 		apiKey       = "runtime-outbound-get-key"
 		password     = "native outbound get operator password"
 		basicUser    = "get-service"
-		basicPass    = "native-outbound-get-basic-secret"
 		outboundPath = "/inventory"
 		queryName    = "warehouse"
 		queryValue   = "a"
 		upstreamBody = `{"ok":true}`
 	)
+	wantAuthorization := "Basic " + base64.StdEncoding.EncodeToString([]byte(basicUser+":"+basicPass))
 	requests := &atomic.Int32{}
 	var recordMu sync.Mutex
 	type recordedRequest = struct {
@@ -79,7 +88,8 @@ func TestManagedRuntimeOutboundGETOneShot(t *testing.T) {
 	outboundServer := &http.Server{ReadHeaderTimeout: 2 * time.Second, Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		requests.Add(1)
 		user, pass, basicOK := r.BasicAuth()
-		item := recordedRequest{method: r.Method, path: r.URL.Path, rawQuery: r.URL.RawQuery, user: user, basicOK: basicOK && pass == basicPass}
+		authorization := r.Header.Values("Authorization")
+		item := recordedRequest{method: r.Method, path: r.URL.Path, rawQuery: r.URL.RawQuery, user: user, basicOK: basicOK && pass == basicPass && len(authorization) == 1 && authorization[0] == wantAuthorization}
 		recordMu.Lock()
 		recorded = append(recorded, item)
 		recordMu.Unlock()
