@@ -23,6 +23,86 @@ import (
 	"github.com/dsdred/universal-websocket-platform/internal/secretresolver"
 )
 
+func TestDecodeBasicBundle(t *testing.T) {
+	for _, tc := range []struct {
+		raw      string
+		password string
+	}{
+		{`{"username":"service","password":""}`, ""},
+		{`{"username":"service","password":"sample"}`, "sample"},
+	} {
+		got, err := decodeBasicBundle([]byte(tc.raw))
+		if err != nil || got.Username != "service" || got.Password != tc.password {
+			t.Fatalf("valid Basic bundle: unexpected credentials or error %v", err)
+		}
+	}
+
+	for i, raw := range []string{
+		`{"password":""}`,
+		`{"username":"service"}`,
+		`{"username":null,"password":""}`,
+		`{"username":"service","password":null}`,
+		`{"username":1,"password":""}`,
+		`{"username":"service","password":false}`,
+		`{"username":"service","password":[]}`,
+		`{"username":"service","password":{}}`,
+		`{"username":"service","password":"","extra":""}`,
+		`{"username":"service","username":"other","password":""}`,
+		`{"username":"service","password":"sample","password":""}`,
+		`{"Username":"service","password":""}`,
+		`{"username":"service","Password":""}`,
+		`{"username":"service","password":"","PASSWORD":"sample"}`,
+		`{"username":"service","password":""} {}`,
+		`{"username":"service","password":"` + string([]byte{0xff}) + `"}`,
+		`{"username":"service","password":""}` + strings.Repeat(" ", maximumCredentialBundleBytes),
+	} {
+		if _, err := decodeBasicBundle([]byte(raw)); !errors.Is(err, errOutboundPolicy) {
+			t.Errorf("invalid Basic bundle %d: error = %v", i, err)
+		}
+	}
+}
+
+func TestPrepareOutboundBasicCredentials(t *testing.T) {
+	limit := strings.Repeat("é", 512)
+	for _, tc := range []struct {
+		name     string
+		username string
+		password string
+		valid    bool
+	}{
+		{"empty password", "service", "", true},
+		{"byte limits", limit, limit, true},
+		{"empty username", "", "sample", false},
+		{"username colon", "user:name", "", false},
+		{"username control", "user\nname", "", false},
+		{"password control", "service", "sample\t", false},
+		{"username too long", limit + "a", "", false},
+		{"password too long", "service", limit + "a", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			deployment, root := outboundDeployment(t, policyDocument(false))
+			bundle := fmt.Sprintf(`{"username":%q,"password":%q}`, tc.username, tc.password)
+			if err := os.WriteFile(filepath.Join(root, "basic.json"), []byte(bundle), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			prepare := PrepareOutbound(deployment, "outbound/policy")
+			handlers, err := prepare(context.Background(), outboundSnapshot(t), nil, func(string) httpreply.AdmitFunc {
+				return func(context.Context, string) (httpreply.Permit, error) {
+					t.Fatal("preparation dispatched an exchange")
+					return httpreply.Permit{}, errors.New("dispatched")
+				}
+			})
+			if tc.valid {
+				if err != nil || len(handlers) != 1 || handlers["inventory"] == nil {
+					t.Fatalf("handlers=%d err=%v", len(handlers), err)
+				}
+			} else if !errors.Is(err, errOutboundPolicy) {
+				t.Fatalf("invalid Basic credentials: error = %v", err)
+			}
+		})
+	}
+}
+
 func TestOutboundPolicyPinsAndDoesNotDispatch(t *testing.T) {
 	deployment, root := outboundDeployment(t, policyDocument(false))
 	snapshot := outboundSnapshot(t)

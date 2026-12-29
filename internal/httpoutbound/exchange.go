@@ -298,7 +298,7 @@ func (b Binding) Pin(caPEM []byte, basic *BasicCredentials) (*Operation, error) 
 	}
 	var authorization string
 	if basic != nil {
-		if !validCredentialField(basic.Username) || !validCredentialField(basic.Password) || strings.Contains(basic.Username, ":") {
+		if basic.Username == "" || !validCredentialField(basic.Username) || !validCredentialField(basic.Password) || strings.Contains(basic.Username, ":") {
 			return nil, errInvalidPins
 		}
 		authorization = "Basic " + base64.StdEncoding.EncodeToString([]byte(basic.Username+":"+basic.Password))
@@ -351,5 +351,5 @@ func pinnedRoots(bundle []byte) (*x509.CertPool, error) {
 }
 
 func validCredentialField(value string) bool {
-	return len(value) != 0 && len(value) <= 1024 && utf8.ValidString(value) && !strings.ContainsFunc(value, unicode.IsControl)
+	return len(value) <= 1024 && utf8.ValidString(value) && !strings.ContainsFunc(value, unicode.IsControl)
 }

@@ -157,16 +157,16 @@ func decodeBasicBundle(raw []byte) (httpoutbound.BasicCredentials, error) {
 		return httpoutbound.BasicCredentials{}, errOutboundPolicy
 	}
 	decoder := json.NewDecoder(bytes.NewReader(bytes.TrimSpace(raw)))
-	decoder.DisallowUnknownFields()
-	var bundle struct {
-		Username string `json:"username"`
-		Password string `json:"password"`
-	}
-	if err := decoder.Decode(&bundle); err != nil {
+	var bundle map[string]*string
+	if err := decoder.Decode(&bundle); err != nil || len(bundle) != 2 {
 		return httpoutbound.BasicCredentials{}, errOutboundPolicy
 	}
 	if err := decoder.Decode(new(json.RawMessage)); !errors.Is(err, io.EOF) {
 		return httpoutbound.BasicCredentials{}, errOutboundPolicy
 	}
-	return httpoutbound.BasicCredentials{Username: bundle.Username, Password: bundle.Password}, nil
+	username, password := bundle["username"], bundle["password"]
+	if username == nil || password == nil {
+		return httpoutbound.BasicCredentials{}, errOutboundPolicy
+	}
+	return httpoutbound.BasicCredentials{Username: *username, Password: *password}, nil
 }
