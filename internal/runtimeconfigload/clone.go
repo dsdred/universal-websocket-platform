@@ -4,6 +4,7 @@ import "github.com/dsdred/universal-websocket-platform/internal/configurationver
 
 func cloneConfigurationVersion(source configurationversion.ConfigurationVersion) configurationversion.ConfigurationVersion {
 	result := source
+	result.Handlers = configurationversion.CloneHandlerDefinitions(source.Handlers)
 	result.Authentication.Providers = copySlice(source.Authentication.Providers, cloneAuthenticationProvider)
 	if source.Routing != nil {
 		routing := *source.Routing

@@ -20,7 +20,8 @@ The repository currently contains an Alpha foundation rather than a production-r
 
 ### Configuration
 
-- The published [TASK-162 release](../../tasks/TASK-162-RUNTIME-MANAGEMENT.md) connects published configuration to a single-node managed Runtime with WSS. Native execution-generation admission and durable command and attempt facts are pilot prerequisites. Recovery and replacement remain future work. See [DP-028](../design/DP-028-managed-runtime-pilot.md).
+- [TASK-162](../../tasks/TASK-162-RUNTIME-MANAGEMENT.md), published through PR #175, delivers managed single-node WSS Runtime with exact Start/Stop, durable command and Attempt status, and crash fencing. See [DP-028](../design/DP-028-managed-runtime-pilot.md).
+- [TASK-163](../../tasks/TASK-163-RUNTIME-RECOVERY-ARCHITECTURE.md), published through PR #176, delivers bounded Recovery on qualified SQLite v4 deployments with local fixed NTFS or qualified WSL2/ext4. Recovery reconciles exact prior execution facts and retains the barrier when proof is insufficient. A new Attempt requires explicit Start. See [ADR-0006](../adr/0006-persistent-configuration-storage.md#task-163-extension).
 - [TASK-161](../../tasks/TASK-161-OPERATOR-SECURITY.md) adds operator sign-in for Control Service and an offline SQLite v2 migration. Local development uses loopback HTTP. Internal Server uses HTTPS through a same-host reverse proxy. See [ADR-0007](../adr/0007-operator-security.md).
 
 - [TASK-143](../../tasks/TASK-143-STYLED-CONFIRMATION-DIALOGS.md) shipped EN/RU Studio confirmation dialogs for internal navigation and discarding Draft edits in PR #143. Native reload protection remains active. Owner Acceptance closed with 6/6 manual scenarios passing on port 18144.
@@ -36,19 +37,16 @@ The repository currently contains an Alpha foundation rather than a production-r
 - ConfigurationVersion supports create, publish, and archive lifecycle operations.
 - Listener, TLS, timeout, and Authentication metadata are represented in the Configuration DSL.
 - Authentication metadata includes API Key, JWT, and Basic settings, with validation separated into a dedicated component.
-- A built-in local-development Configuration Studio uses only those existing
-  APIs for one create/configure/publish flow. It is not the production Admin UI:
-  it remains in-memory and unauthenticated, does not manage Runtime, and labels
-  `Published` and its WebSocket URL preview without claiming Running state or
-  reachability.
+- The original local-development Studio used the existing APIs for one
+  create/configure/publish flow. Its initial in-memory, unauthenticated profile
+  was limited to authoring and a WebSocket URL preview.
 
-- UWP Control adds an embedded GET-only `/dashboard` with a shared Slate Blue
-  shell and responsive navigation to the existing Studio. It browses existing
-  Workspace/Configuration/Version APIs and reports only Control Service health,
-  version states, listener settings and available timestamps. Manual Refresh,
-  explicit unavailable/error states and safe-ID rejection preserve the trusted
-  localhost/same-origin, unauthenticated boundary. Runtime, Connections and
-  Diagnostics have no HTTP GET API; Published does not mean Running.
+- The original embedded GET-only Dashboard browsed Workspace/Configuration/Version
+  APIs and reported Control Service health, version state, listener settings and
+  timestamps. The current operator-protected Control Service adds Runtime status,
+  exact Start/Stop and bounded Recovery through TASK-161–163. A Published version
+  and a confirmed Running Attempt are separate facts.
+
 - [TASK-127](../../tasks/TASK-127-UWP-CONTROL-UI.md) published that UI:
   source `d19d7a112abc51725d0154e918c94f4793e9e265`, PR #128 merge
   `f37e523eab143ad9cec5c1281aae716d89438f5e`, source/merge tree
@@ -113,7 +111,7 @@ The repository currently contains an Alpha foundation rather than a production-r
 - [ADR-0002](../adr/0002-configuration-dsl.md) defines ConfigurationVersion as the Configuration DSL and Published source of truth.
 - [ADR-0003](../adr/0003-runtime-architecture.md) defines the component Runtime model and explicit dependency injection.
 - [ARCH-001](../architecture/ARCH-001-runtime-architectural-pattern.md) records the confirmed `Context -> Evaluation -> Decision -> Execution` pattern, ownership, lifecycle, and Boring Core.
-- The Runtime Alpha Review verdict was **Ready with findings**. Runtime Host, lifecycle hardening, startup capability validation, pre-Upgrade Authentication, the approved DP-005 Router, transactional production Session handoff, and Manager-aware Host shutdown are implemented. Configuration Loader and Snapshot Builder boundaries are also implemented in isolation, but the Loader-to-Builder-to-Launcher production pipeline is not.
+- The Runtime Alpha Review verdict was **Ready with findings**. The Alpha scope included Runtime Host, startup validation, pre-Upgrade Authentication, the DP-005 Router, transactional Session handoff and Manager-aware shutdown. Loading and building were isolated at that point. The [TASK-162 pilot](../../tasks/TASK-162-RUNTIME-MANAGEMENT.md) now wires Exact Load, Snapshot Builder and Runtime launch within its managed WSS scope.
 
 ### Engineering Process
 
@@ -294,6 +292,8 @@ These gates precede Router because Router must not inherit an unstable security,
 7. **Delivery:** define recipient selection, ordering, failure, and backpressure semantics before adding Groups, Topics, or broadcast features.
 8. **Persistence:** define what is persisted, when storage is optional or required, and how failures affect Message processing. Storage technology and API remain undecided.
 
+**Next planned integration stage — [TASK-164, HTTP Request–Reply Handler](../../tasks/TASK-164-ARCHITECTURE-REVISION.md).** The managed WSS pilot gains a typed Handler selected by existing Routing and bounded HTTPS execution to deployment-approved endpoints. [ADR-0008](../adr/0008-http-request-reply-handler.md) records the Owner's direction. Implementation is Planned and requires separate authorization.
+
 ### Operational Completion
 
 9. **TLS and Listener settings:** resolve certificate references safely and apply TLS, handshake, read, write, and idle limits.
@@ -463,9 +463,9 @@ Technical debt is closed through tests and implementation changes, not by relabe
 
 Architectural debt concerns boundaries that remain unresolved or incomplete after production composition:
 
-- **Runtime launch pipeline:** Configuration Loader, Builder, Runtime Launcher,
-  Runtime Lifecycle Owner, and Bootstrap exist in isolation but are not
-  connected into a production launch flow. Draft
+- **Runtime launch pipeline:** TASK-162 later connected this pipeline for the
+  managed single-node WSS pilot. The isolation and wiring statements below
+  describe the earlier foundation slices. Draft
   [DP-011](../design/DP-011-runtime-launch-pipeline-integration.md) defines the
   minimal `PrepareStart -> Load -> Build -> Start` integration contract. The
   Flow package is implemented in isolation. Draft
@@ -652,19 +652,20 @@ Architectural debt concerns boundaries that remain unresolved or incomplete afte
   later production Admin UI roadmap item; its Coordinator-Accepted source
   `b8c2b8672343aefccfe03000144ebdd4df93f8ea` was published through PR #81
   and merged as `e9a87b5a35c880ac71444be9960876d3fbd02fbc`.
+  The later [TASK-163 pilot](../../tasks/TASK-163-RUNTIME-RECOVERY-ARCHITECTURE.md) delivers bounded reconciliation and release for qualified deployments. The facts about TASK-075 describe its isolated scope at delivery.
 - **Effective Listener Configuration:** timeouts and one startup-loaded TLS
   certificate/key pair are applied. TASK-107 defines TLS handshake/header/request
   budgets and limitations; its actual gates resolve from the task evidence.
-  Certificate reload, external Secret backend and Control Service activation are absent.
+  Certificate reload and an external Secret backend remain outside the pilot. The transition from isolated TLS to managed WSS in Control Service is documented in [TASK-162](../../tasks/TASK-162-RUNTIME-MANAGEMENT.md).
 - **Operational diagnostics:** error ownership and redaction must cross component boundaries without coupling components to one logging implementation.
 - **Extension boundaries:** Router, transactional Session handoff, and Runtime shutdown integration are implemented; Message Persistence, Delivery, and Plugin contracts still require focused design.
 
 TASK-001 implements and independently reviews the refined Draft DP-008
 contract in isolation: exact `uwp.configuration` v1 support, the complete
 private detached Snapshot model and readers, complete ARCH-005 provenance,
-section-specific normalization, and exhaustive blocking Diagnostics. The
-Builder is not connected to the production launch pipeline. Design Status
-remains Draft and Implementation Status is Implemented.
+section-specific normalization, and exhaustive blocking Diagnostics. This was an
+isolated Builder delivery. The subsequent managed pilot wires the launch pipeline within
+the scope of TASK-162. The DP-008 Design Status remains Draft and its Implementation Status is Implemented.
 
 Architectural debt is resolved through DP, ADR when consequential, implementation, and follow-up review. MASTER_PLAN does not settle those contracts itself.
 

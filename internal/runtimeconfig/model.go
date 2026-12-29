@@ -1,14 +1,30 @@
 package runtimeconfig
 
-import "github.com/dsdred/universal-websocket-platform/internal/runtimeconfigload"
+import (
+	"github.com/dsdred/universal-websocket-platform/internal/configurationversion"
+	"github.com/dsdred/universal-websocket-platform/internal/runtimeconfigload"
+)
 
 // Snapshot is the immutable, detached Runtime view of one loaded Published
 // ConfigurationVersion for one Launch Attempt.
 type Snapshot struct {
-	provenance     Provenance
-	listener       ListenerSnapshot
-	authentication AuthenticationSnapshot
-	routing        *RoutingSnapshot
+	provenance      Provenance
+	listener        ListenerSnapshot
+	authentication  AuthenticationSnapshot
+	routing         *RoutingSnapshot
+	messageHandlers *handlerSnapshot
+}
+
+type handlerSnapshot struct {
+	definitions []configurationversion.HandlerDefinition
+}
+
+// HandlerDefinitions returns detached declarations without resolved credentials.
+func (s Snapshot) HandlerDefinitions() []configurationversion.HandlerDefinition {
+	if s.messageHandlers == nil {
+		return nil
+	}
+	return configurationversion.CloneHandlerDefinitions(s.messageHandlers.definitions)
 }
 
 // Provenance identifies the declarative and operational origin of a Snapshot.

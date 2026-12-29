@@ -124,6 +124,24 @@ func (s configurationversionOperations) Create(ctx context.Context, workspaceID,
 	})
 }
 
+func (s configurationversionOperations) CreateFromVersion(ctx context.Context, workspaceID, configurationID, sourceID uint64) (configurationversion.ConfigurationVersion, error) {
+	return execute(ctx, s.store, func(repos repositories) (configurationversion.ConfigurationVersion, error) {
+		return configurationversion.NewService(repos.versions, repos.configurations, time.Now).CreateFromVersion(ctx, workspaceID, configurationID, sourceID)
+	})
+}
+
+func (s configurationversionOperations) ReadMessageHandlers(ctx context.Context, workspaceID, configurationID, versionID uint64) (configurationversion.MessageHandlerSettings, error) {
+	return execute(ctx, s.store, func(repos repositories) (configurationversion.MessageHandlerSettings, error) {
+		return configurationversion.NewService(repos.versions, repos.configurations, time.Now).ReadMessageHandlers(ctx, workspaceID, configurationID, versionID)
+	})
+}
+
+func (s configurationversionOperations) UpdateMessageHandlers(ctx context.Context, workspaceID, configurationID, versionID uint64, settings configurationversion.MessageHandlerSettings) (configurationversion.MessageHandlerSettings, error) {
+	return execute(ctx, s.store, func(repos repositories) (configurationversion.MessageHandlerSettings, error) {
+		return configurationversion.NewService(repos.versions, repos.configurations, time.Now).UpdateMessageHandlers(ctx, workspaceID, configurationID, versionID, settings)
+	})
+}
+
 func (s configurationversionOperations) UpdateRouting(ctx context.Context, workspaceID, configurationID, versionID uint64, settings *configurationversion.RoutingSettings) (configurationversion.ConfigurationVersion, error) {
 	return execute(ctx, s.store, func(repos repositories) (configurationversion.ConfigurationVersion, error) {
 		return configurationversion.NewService(repos.versions, repos.configurations, time.Now).UpdateRouting(ctx, workspaceID, configurationID, versionID, settings)

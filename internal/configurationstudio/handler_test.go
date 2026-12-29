@@ -32,6 +32,8 @@ func TestEmbeddedAssetRoutes(t *testing.T) {
 		{name: "navigation script", path: "/configuration-studio/control-navigation.js", contentType: "text/javascript; charset=utf-8", body: controlNavigationJS},
 		{name: "theme script", path: "/configuration-studio/control-theme.js", contentType: "text/javascript; charset=utf-8", body: controlThemeJS},
 		{name: "configuration name script", path: "/configuration-studio/configuration-name.js", contentType: "text/javascript; charset=utf-8", body: configurationNameJS},
+		{name: "message handlers editor script", path: "/configuration-studio/message-handlers-editor.js", contentType: "text/javascript; charset=utf-8", body: messageHandlersEditorJS},
+		{name: "source preview script", path: "/configuration-studio/source-preview.js", contentType: "text/javascript; charset=utf-8", body: sourcePreviewJS},
 		{name: "dashboard script", path: "/configuration-studio/dashboard.js", contentType: "text/javascript; charset=utf-8", body: dashboardJS},
 	}
 
@@ -97,6 +99,14 @@ func TestRoutesAreExact(t *testing.T) {
 		{method: http.MethodPut, path: "/dashboard", status: http.StatusMethodNotAllowed},
 		{method: http.MethodDelete, path: "/dashboard", status: http.StatusMethodNotAllowed},
 		{method: http.MethodPost, path: "/configuration-studio/dashboard.js", status: http.StatusMethodNotAllowed},
+		{method: http.MethodGet, path: "/configuration-studio/message-handlers-editor.js/", status: http.StatusNotFound},
+		{method: http.MethodPost, path: "/configuration-studio/message-handlers-editor.js", status: http.StatusMethodNotAllowed},
+		{method: http.MethodPut, path: "/configuration-studio/message-handlers-editor.js", status: http.StatusMethodNotAllowed},
+		{method: http.MethodDelete, path: "/configuration-studio/message-handlers-editor.js", status: http.StatusMethodNotAllowed},
+		{method: http.MethodGet, path: "/configuration-studio/source-preview.js/", status: http.StatusNotFound},
+		{method: http.MethodPost, path: "/configuration-studio/source-preview.js", status: http.StatusMethodNotAllowed},
+		{method: http.MethodPut, path: "/configuration-studio/source-preview.js", status: http.StatusMethodNotAllowed},
+		{method: http.MethodDelete, path: "/configuration-studio/source-preview.js", status: http.StatusMethodNotAllowed},
 	}
 
 	for _, test := range tests {
@@ -125,7 +135,26 @@ func TestAssetsAreSelfContainedAndShowRequiredNotices(t *testing.T) {
 		}
 	}
 
-	allAssets := string(indexHTML) + string(studioCSS) + string(studioJS) + string(dashboardHTML) + string(controlCSS) + string(dashboardJS) + string(configurationNameJS) + string(controlThemeJS)
+	editor := `<script src="/configuration-studio/message-handlers-editor.js" defer></script>`
+	preview := `<script src="/configuration-studio/source-preview.js" defer></script>`
+	nameScript := `<script src="/configuration-studio/configuration-name.js" defer></script>`
+	studioScript := `<script src="/configuration-studio/studio.js" defer></script>`
+	if strings.Count(html, editor) != 1 || strings.Count(html, preview) != 1 || strings.Index(html, nameScript) < 0 || strings.Index(html, studioScript) < 0 || strings.Index(html, nameScript) > strings.Index(html, editor) || strings.Index(html, editor) > strings.Index(html, preview) || strings.Index(html, preview) > strings.Index(html, studioScript) {
+		t.Fatal("expected one deferred source-preview.js after message-handlers-editor.js and before studio.js")
+	}
+	if strings.Count(html, `id="source-preview-panel"`) != 1 ||
+		!strings.Contains(html, `<section id="source-preview-panel" class="panel" aria-labelledby="source-preview-heading" hidden>`) ||
+		strings.Count(html, `id="source-preview-heading"`) != 1 ||
+		strings.Count(html, `id="source-preview-status"`) != 1 ||
+		strings.Count(html, `id="source-preview-details"`) != 1 ||
+		strings.Count(html, `id="source-preview-copy"`) != 1 ||
+		!strings.Contains(html, `<button id="source-preview-copy" type="button" disabled`) ||
+		strings.Count(html, `id="studio-editor-panel"`) != 1 ||
+		!strings.Contains(html, `<section id="studio-editor-panel" class="panel" aria-labelledby="configuration-heading">`) {
+		t.Fatal("expected hidden source preview panel, disabled copy button, and normal studio editor panel id")
+	}
+
+	allAssets := string(indexHTML) + string(studioCSS) + string(studioJS) + string(dashboardHTML) + string(controlCSS) + string(dashboardJS) + string(configurationNameJS) + string(controlThemeJS) + string(messageHandlersEditorJS) + string(sourcePreviewJS)
 	for _, forbidden := range []string{"https://", "http://", "//cdn", "@import", "innerHTML", "new WebSocket", "window.open"} {
 		if strings.Contains(allAssets, forbidden) {
 			t.Errorf("embedded assets contain forbidden dependency or behavior %q", forbidden)
@@ -157,6 +186,12 @@ func TestDashboardMetadataBoundaries(t *testing.T) {
 	}
 	if strings.Contains(html, `src="/configuration-studio/studio.js"`) {
 		t.Error("Dashboard must not load the Studio mutation script")
+	}
+	if strings.Contains(html, `src="/configuration-studio/message-handlers-editor.js"`) {
+		t.Error("Dashboard must not load the message handlers editor script")
+	}
+	if strings.Contains(html, `src="/configuration-studio/source-preview.js"`) {
+		t.Error("Dashboard must not load the source preview script")
 	}
 }
 

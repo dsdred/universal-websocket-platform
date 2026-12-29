@@ -56,6 +56,7 @@ func TestRuntimeSnapshotFieldSupportMatrixIsExhaustive(t *testing.T) {
 		"authentication.Providers[].JWT.ClockSkewSeconds":        "JWT Provider: clock skew policy",
 		"authentication.Providers[].Basic.Realm":                 "Authentication Registry: Basic rejected in this build",
 		"authentication.Providers[].Basic.SecretRef":             "Authentication Registry: Basic rejected in this build",
+		"messageHandlers.definitions[]":                          "ADR-0008: validate and preflight all bindings before listener startup",
 		"routing.routes[].id":                                    "DP-005 Router compiler: immutable Route identity",
 		"routing.routes[].enabled":                               "DP-005 Router compiler: disabled Route exclusion",
 		"routing.routes[].priority":                              "DP-005 Router compiler: ascending selection order",

@@ -104,6 +104,7 @@ func cloneConfigurationVersion(
 ) configurationversion.ConfigurationVersion {
 	version.Authentication = cloneAuthentication(version.Authentication)
 	version.Routing = cloneRouting(version.Routing)
+	version.Handlers = configurationversion.CloneHandlerDefinitions(version.Handlers)
 	return version
 }
 

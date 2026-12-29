@@ -30,6 +30,8 @@ type ConfigurationVersionRepository interface {
 	// Create allocates the next version number when Number is zero.
 	Create(ConfigurationVersion) (ConfigurationVersion, error)
 	Get(uint64) (ConfigurationVersion, error)
+	// GetForConfiguration checks exact parent ownership before returning payload.
+	GetForConfiguration(configurationID, id uint64) (ConfigurationVersion, error)
 	ListByConfiguration(uint64) ([]ConfigurationVersion, error)
 	Update(ConfigurationVersion) (ConfigurationVersion, error)
 	UpdateBatch([]ConfigurationVersion) error

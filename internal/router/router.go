@@ -315,10 +315,7 @@ func compareMatchers(first, second compiledMatcher) int {
 }
 
 func resolveHandler(registry map[string]message.Handler, reference string) (message.Handler, bool) {
-	if reference != legacyHandlerRef {
-		return nil, false
-	}
-	handler, exists := registry[legacyHandlerRef]
+	handler, exists := registry[reference]
 	return handler, exists && !nilHandler(handler)
 }
 

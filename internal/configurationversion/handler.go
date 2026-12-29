@@ -1,8 +1,11 @@
 package configurationversion
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"strconv"
 
@@ -13,6 +16,9 @@ import (
 
 type versionOperations interface {
 	Create(ctx context.Context, workspaceID, configurationID uint64) (ConfigurationVersion, error)
+	CreateFromVersion(ctx context.Context, workspaceID, configurationID, sourceID uint64) (ConfigurationVersion, error)
+	ReadMessageHandlers(ctx context.Context, workspaceID, configurationID, versionID uint64) (MessageHandlerSettings, error)
+	UpdateMessageHandlers(ctx context.Context, workspaceID, configurationID, versionID uint64, settings MessageHandlerSettings) (MessageHandlerSettings, error)
 	UpdateRouting(ctx context.Context, workspaceID, configurationID, versionID uint64, settings *RoutingSettings) (ConfigurationVersion, error)
 	UpdateAuthentication(ctx context.Context, workspaceID, configurationID, versionID uint64, settings AuthenticationSettings) (ConfigurationVersion, error)
 	UpdateTimeouts(ctx context.Context, workspaceID, configurationID, versionID uint64, settings TimeoutSettings) (ConfigurationVersion, error)
@@ -109,6 +115,8 @@ func (h *Handler) RegisterRoutes(router chi.Router) {
 	router.Put("/api/v1/workspaces/{workspaceID}/configurations/{configurationID}/versions/{versionID}/listener/timeouts", h.updateTimeouts)
 	router.Put("/api/v1/workspaces/{workspaceID}/configurations/{configurationID}/versions/{versionID}/authentication", h.updateAuthentication)
 	router.Put("/api/v1/workspaces/{workspaceID}/configurations/{configurationID}/versions/{versionID}/routing", h.updateRouting)
+	router.Get(messageHandlersPath, h.readMessageHandlers)
+	router.Put(messageHandlersPath, h.updateMessageHandlers)
 }
 
 func (h *Handler) updateRouting(w http.ResponseWriter, r *http.Request) {
@@ -133,7 +141,7 @@ func (h *Handler) updateRouting(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	httpapi.WriteJSON(w, http.StatusOK, version)
+	httpapi.WriteJSON(w, http.StatusOK, summarizeVersion(version))
 }
 
 func (r *routingSettingsRequest) settings() *RoutingSettings {
@@ -188,7 +196,7 @@ func (h *Handler) updateAuthentication(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	httpapi.WriteJSON(w, http.StatusOK, version)
+	httpapi.WriteJSON(w, http.StatusOK, summarizeVersion(version))
 }
 
 func (r authenticationSettingsRequest) settings() AuthenticationSettings {
@@ -260,7 +268,7 @@ func (h *Handler) updateTimeouts(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	httpapi.WriteJSON(w, http.StatusOK, version)
+	httpapi.WriteJSON(w, http.StatusOK, summarizeVersion(version))
 }
 
 func (r timeoutSettingsRequest) missingValue() bool {
@@ -289,7 +297,7 @@ func (h *Handler) updateTLS(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	httpapi.WriteJSON(w, http.StatusOK, version)
+	httpapi.WriteJSON(w, http.StatusOK, summarizeVersion(version))
 }
 
 func (h *Handler) updateListener(w http.ResponseWriter, r *http.Request) {
@@ -314,7 +322,7 @@ func (h *Handler) updateListener(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	httpapi.WriteJSON(w, http.StatusOK, version)
+	httpapi.WriteJSON(w, http.StatusOK, summarizeVersion(version))
 }
 
 func (h *Handler) archive(w http.ResponseWriter, r *http.Request) {
@@ -333,7 +341,7 @@ func (h *Handler) archive(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	httpapi.WriteJSON(w, http.StatusOK, version)
+	httpapi.WriteJSON(w, http.StatusOK, summarizeVersion(version))
 }
 
 func (h *Handler) publish(w http.ResponseWriter, r *http.Request) {
@@ -352,7 +360,7 @@ func (h *Handler) publish(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	httpapi.WriteJSON(w, http.StatusOK, version)
+	httpapi.WriteJSON(w, http.StatusOK, summarizeVersion(version))
 }
 
 func (h *Handler) create(w http.ResponseWriter, r *http.Request) {
@@ -361,13 +369,34 @@ func (h *Handler) create(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	version, err := h.service.Create(r.Context(), workspaceID, configurationID)
+	var request struct {
+		SourceVersionID json.RawMessage `json:"sourceVersionId"`
+	}
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 4096))
+	if err != nil || (len(bytes.TrimSpace(body)) != 0 && decodeHandlerAuthoringJSON(body, &request) != nil) {
+		httpapi.WriteError(w, http.StatusBadRequest, "invalid_request", "Invalid request body")
+		return
+	}
+
+	var version ConfigurationVersion
+	if request.SourceVersionID == nil {
+		version, err = h.service.Create(r.Context(), workspaceID, configurationID)
+	} else {
+		if !requireHandlerOperator(w, r) {
+			return
+		}
+		var sourceID uint64
+		if err := json.Unmarshal(request.SourceVersionID, &sourceID); err != nil || sourceID == 0 {
+			httpapi.WriteError(w, http.StatusBadRequest, "invalid_request", "Invalid source Version ID")
+			return
+		}
+		version, err = h.service.CreateFromVersion(r.Context(), workspaceID, configurationID, sourceID)
+	}
 	if err != nil {
 		writeServiceError(w, err)
 		return
 	}
-
-	httpapi.WriteJSON(w, http.StatusCreated, version)
+	httpapi.WriteJSON(w, http.StatusCreated, summarizeVersion(version))
 }
 
 func (h *Handler) list(w http.ResponseWriter, r *http.Request) {
@@ -382,7 +411,14 @@ func (h *Handler) list(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	httpapi.WriteJSON(w, http.StatusOK, versions)
+	var summaries []versionSummary
+	if versions != nil {
+		summaries = make([]versionSummary, len(versions))
+		for index, version := range versions {
+			summaries[index] = summarizeVersion(version)
+		}
+	}
+	httpapi.WriteJSON(w, http.StatusOK, summaries)
 }
 
 func requestIDs(w http.ResponseWriter, r *http.Request) (uint64, uint64, bool) {

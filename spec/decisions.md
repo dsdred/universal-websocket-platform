@@ -12,6 +12,8 @@ SQLite для долговечных Workspace, Configuration и ConfigurationVe
 
 ## Принятые решения
 
+- [ADR-0008](../docs/ru/adr/0008-http-request-reply-handler.md) фиксирует утверждённые Owner границы HTTP Request–Reply Handler TASK-164. Реализация запланирована и требует отдельного разрешения.
+
 - TASK-064 реализует, независимо верифицирует и публикует через PR #68
   отдельный bounded DP-015 durable
   primitive Satisfied-outcome prerequisite: `OutcomeSatisfied` сохраняется

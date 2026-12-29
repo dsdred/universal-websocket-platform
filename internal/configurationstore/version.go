@@ -22,10 +22,20 @@ type versionPayload struct {
 	Listener       configurationversion.ListenerSettings
 	Authentication configurationversion.AuthenticationSettings
 	Routing        *configurationversion.RoutingSettings
+	Handlers       []configurationversion.HandlerDefinition `json:",omitempty"`
 }
 
 func encodeVersion(value configurationversion.ConfigurationVersion) ([]byte, error) {
-	return json.Marshal(versionPayload{value.Listener, value.Authentication, value.Routing})
+	if len(value.Handlers) != 0 {
+		var err error
+		value.Handlers, value.Routing, err = configurationversion.NormalizeMessageHandlers(value.Handlers, value.Routing)
+		if err != nil {
+			return nil, errInvalidPayload
+		}
+	}
+	return json.Marshal(versionPayload{
+		Listener: value.Listener, Authentication: value.Authentication, Routing: value.Routing, Handlers: value.Handlers,
+	})
 }
 
 func scanVersion(row scanner) (value configurationversion.ConfigurationVersion, err error) {
@@ -51,6 +61,7 @@ func scanVersion(row scanner) (value configurationversion.ConfigurationVersion, 
 		return value, errInvalidPayload
 	}
 	value.Listener, value.Authentication, value.Routing = payload.Listener, payload.Authentication, payload.Routing
+	value.Handlers = payload.Handlers
 	encoded, err := encodeVersion(value)
 	if err != nil {
 		return value, err
@@ -90,12 +101,16 @@ func (r versions) Get(id uint64) (configurationversion.ConfigurationVersion, err
 	return r.get("id=?", key(id))
 }
 
+func (r versions) GetForConfiguration(configurationID, id uint64) (configurationversion.ConfigurationVersion, error) {
+	return r.get("id=? AND configuration_id=?", key(id), key(configurationID))
+}
+
 func (r versions) GetPublished(id uint64) (configurationversion.ConfigurationVersion, error) {
 	return r.get("configuration_id=? AND state='Published'", key(id))
 }
 
-func (r versions) get(filter string, id []byte) (configurationversion.ConfigurationVersion, error) {
-	value, err := scanVersion(r.tx.QueryRowContext(r.ctx, "SELECT "+versionColumns+" FROM versions WHERE "+filter, id))
+func (r versions) get(filter string, args ...any) (configurationversion.ConfigurationVersion, error) {
+	value, err := scanVersion(r.tx.QueryRowContext(r.ctx, "SELECT "+versionColumns+" FROM versions WHERE "+filter, args...))
 	if errors.Is(err, sql.ErrNoRows) {
 		err = configurationversion.ErrConfigurationVersionNotFound
 	}

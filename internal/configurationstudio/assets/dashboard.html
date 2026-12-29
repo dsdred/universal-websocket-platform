@@ -37,7 +37,6 @@
       <span class="nav-label" data-i18n>System</span>
       <a href="#availability" data-i18n>API availability</a>
     </nav>
-    <button id="operator-logout" type="button" data-i18n>Sign out</button>
     <p id="operator-logout-status" role="status"></p>
     <p class="sidebar-note"><span data-i18n>Operator access</span><br><span data-i18n>Protected Control Service</span></p>
   </aside>
@@ -58,17 +57,14 @@
         <button class="language-control" id="control-language" type="button" aria-label="EN (English). Switch to Russian.">
           <span id="control-language-code">EN</span>
         </button>
+        <button id="operator-logout" type="button" aria-label="Sign out" data-i18n-label data-tooltip="Sign out">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M10 17l5-5-5-5M15 12H3M12 3h7a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-7"/></svg>
+        </button>
       </div>
     </header>
     <div class="content">
       <header class="page-heading">
         <div><p class="eyebrow" data-i18n>CONTROL OVERVIEW</p><h1 data-i18n>Dashboard</h1><p class="muted" data-i18n>Browse the configuration held by this Control Service.</p></div>
-        <button id="refresh" type="button" aria-label="Refresh" data-i18n-label data-tooltip="Refresh">
-          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
-            <path d="M20 7v5h-5M4 17v-5h5"/>
-            <path d="M5.3 9a7 7 0 0 1 11.6-2.1L20 10M4 14l3.1 3.1A7 7 0 0 0 18.7 15"/>
-          </svg>
-        </button>
       </header>
       <p class="notice"><strong data-i18n>Published does not mean Running.</strong> <span data-i18n>Restarting with the same database preserves configuration history.</span></p>
       <section id="availability" class="cards" data-i18n-label aria-label="API availability">
@@ -77,7 +73,15 @@
         <article class="card"><h2 data-i18n>Connections</h2><p class="value unavailable" data-i18n>Unavailable</p><p class="muted" data-i18n>No HTTP GET API</p></article>
         <article class="card"><h2 data-i18n>Diagnostics</h2><p class="value unavailable" data-i18n>Unavailable</p><p class="muted" data-i18n>No HTTP GET API</p></article>
       </section>
-      <p id="data-status" class="status" role="status" aria-live="polite" data-i18n>Loading workspaces…</p>
+      <div class="dashboard-data-toolbar">
+        <p id="data-status" class="status" role="status" aria-live="polite" data-i18n>Loading workspaces…</p>
+        <button id="refresh" type="button" aria-label="Refresh" data-i18n-label data-tooltip="Refresh">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
+            <path d="M20 7v5h-5M4 17v-5h5"/>
+            <path d="M5.3 9a7 7 0 0 1 11.6-2.1L20 10M4 14l3.1 3.1A7 7 0 0 0 18.7 15"/>
+          </svg>
+        </button>
+      </div>
       <div id="browser" aria-busy="true">
         <div class="selection-grid">
           <section id="workspaces" class="card"><h2 data-i18n>Workspaces</h2><label for="workspace" data-i18n>Workspace</label><select id="workspace" disabled><option value="" data-i18n>Loading…</option></select><p id="workspace-meta" class="muted" data-i18n>Not loaded</p></section>
@@ -88,7 +92,13 @@
         </div>
         <section id="runtime-card" class="card" aria-labelledby="runtime-heading" hidden>
           <h2 id="runtime-heading" data-i18n>Managed Runtime</h2>
-          <dl id="runtime-facts" aria-live="polite"></dl>
+          <div id="runtime-facts" aria-live="polite">
+            <dl id="runtime-primary-facts" class="runtime-facts-list"></dl>
+            <details id="runtime-details">
+              <summary data-i18n>Details</summary>
+              <dl id="runtime-details-facts" class="runtime-facts-list"></dl>
+            </details>
+          </div>
           <p id="runtime-status" class="status" role="status"></p>
           <div class="page-actions">
             <button type="button" id="runtime-start" data-i18n disabled>Start Published version</button>
@@ -111,7 +121,7 @@
               <thead>
                 <tr>
                   <th scope="col" data-i18n>Version / ID</th>
-                  <th scope="col" data-i18n>State</th>
+                  <th class="version-state" scope="col" data-i18n>State</th>
                   <th scope="col" data-i18n>Listener host / port</th>
                   <th scope="col" data-i18n>Resource updated</th>
                   <th scope="col" data-i18n>Saved timeouts</th>

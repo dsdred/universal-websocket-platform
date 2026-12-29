@@ -12,6 +12,10 @@ const retryConfigurationsButton = $("retry-configurations");
 const listStatus = $("list-status");
 const draftChoice = $("existing-draft");
 const sectionChoice = $("draft-section");
+const messageHandlersFields = $("message-handlers-fields");
+const messageHandlersStatus = $("message-handlers-status");
+const messageHandlersDetails = $("message-handlers-details");
+const handlerAddSlot = $("message-handler-add-slot");
 const timeoutFields = [
   ["handshakeSeconds", "timeout-handshake", 1, 300, "Handshake"],
   ["readSeconds", "timeout-read", 0, 86400, "Read"],
@@ -50,6 +54,7 @@ let openedDraft = null, saveUnknown = false;
 let staleDraft = null;
 let publishNeedsReload = false, publicationRecovery = null;
 let editorSection = "listener";
+let messageHandlersRead = null;
 let choices = { mode: mode.value, workspace: "", configuration: "", draft: "" };
 const editing = () => mode.value === "existing-draft";
 const dashboardContextKeys = ["workspaceId", "configurationId", "versionId", "createdAt"];
@@ -234,6 +239,7 @@ for (const field of timeoutFields) {
 }
 
 function dirty() {
+  if (editorSection === "message-handlers") return handlersDirty();
   const secretSection = secretSections[editorSection];
   if (openedDraft && secretSection) {
     return Object.entries(secretSection.inputs).some(([key, input]) => input.value !== openedDraft[editorSection][key]);
@@ -262,6 +268,7 @@ function finishConfirmation(confirmed) {
   if (!pending) return;
   pendingConfirmation = null;
   confirmation.close();
+  syncControls();
   restoreConfirmationFocus(pending.trigger);
   if (!confirmed || busy || (locked && !pending.allowLocked)) {
     pending.resolve();
@@ -280,7 +287,10 @@ confirmation.addEventListener("cancel", (event) => {
   event.preventDefault();
   finishConfirmation(false);
 });
-window.addEventListener("pagehide", () => finishConfirmation(false));
+window.addEventListener("pagehide", () => {
+  finishConfirmation(false);
+  if (sourcePreviewMode) closeRetainedSourcePreview();
+});
 
 function requestAction(trigger, action, copy = "Discard local Draft edits and leave this Draft?", allowLocked = false) {
   if (pendingConfirmation || busy || publicationRecovery || (locked && !allowLocked)) return;
@@ -297,8 +307,9 @@ function confirmAction(trigger, action, copy, title, accept, warning = false, al
     ? "confirmation-message confirmation-warning" : "confirmation-message");
   return new Promise((resolve, reject) => {
     pendingConfirmation = { trigger, action, allowLocked, resolve, reject };
+    syncControls();
     try { confirmation.showModal(); }
-    catch (error) { pendingConfirmation = null; reject(error); }
+    catch (error) { pendingConfirmation = null; syncControls(); reject(error); }
   });
 }
 
@@ -317,6 +328,7 @@ function discardAndLeave(url) {
   // Confirmation authorizes discarding local edits before attempting navigation.
   // Keep beforeunload armed for any subsequent edit, even if this navigation fails.
   restoreEditorInputs();
+  clearMessageHandlers();
   if (saveUnknown && !staleDraft) {
     // Reopening from the existing list performs a fresh read before enabling Save.
     openedDraft = null;
@@ -350,6 +362,7 @@ document.addEventListener("click", (event) => {
 
 function draftStatus(copy) { show($("draft-status"), copy); }
 function clearDrafts() {
+  clearMessageHandlers();
   drafts = new Map(); openedDraft = null; saveUnknown = false;
   draftDiscoveryFailed = false;
   staleDraft = null;
@@ -446,9 +459,15 @@ function syncControls() {
   }
   $("timeout-fields").hidden = !editing() || editorSection !== "timeouts";
   $("listener-fields").hidden = editing() ? editorSection !== "listener" : mode.value === "existing-configuration";
+  const handlersDraft = messageHandlersDraft();
+  if (messageHandlersRead && messageHandlersRead.target !== handlersDraft) clearMessageHandlers();
+  messageHandlersFields.hidden = loading || !handlersDraft;
+  handlerAddSlot.hidden = messageHandlersFields.hidden || !handlerAddSlot.firstChild;
+  for (const input of messageHandlersRead?.inputs || []) input.disabled = busy || locked || loading || !!publicationRecovery || !!input.forceDisabled || (!!input.bindingSelect && !!pendingConfirmation) || (!!input.handlerAction && (!!pendingConfirmation || saveUnknown));
   for (const { input } of timeoutFields) input.disabled ||= !editing() || !openedDraft || loading;
   if (editing()) {
-    show(submitButton, { timeouts: "Save timeouts", tls: "Save TLS", "api-key": "Save API-key provider" }[editorSection] || "Save listener");
+    show(submitButton, { timeouts: "Save timeouts", tls: "Save TLS", "api-key": "Save API-key provider",
+      "message-handlers": "Save HTTP message handlers" }[editorSection] || "Save listener");
     hostInput.disabled ||= !openedDraft || loading;
     portInput.disabled ||= !openedDraft || loading;
     submitButton.disabled ||= !openedDraft || !!staleDraft || saveUnknown || !dirty();
@@ -461,6 +480,7 @@ function invalidateLists() {
   configurationRetryPending = false;
 }
 async function requestJSON(path, method, expectedStatus, body, signal) {
+  const handlersRead = messageHandlersRead;
   const controller = signal ? null : new AbortController();
   const timer = controller ? setTimeout(() => controller.abort(), 10000) : null;
   const options = { method, mode: "same-origin", credentials: "same-origin", cache: "no-store",
@@ -472,6 +492,7 @@ async function requestJSON(path, method, expectedStatus, body, signal) {
   try {
     const response = await (typeof UWPOperator === "undefined" ? fetch : UWPOperator.send)(path, options);
     if (response.status !== expectedStatus) {
+      if (response.status === 401 && !options.signal.aborted) failMessageHandlersRead(handlersRead);
       const failure = Object.assign(new RequestError(message("Control Service returned HTTP {0}.", response.status)), { status: response.status });
       const listenerValidation = response.status === 400 && method === "PUT" && path.endsWith("/listener");
       if (listenerValidation || response.status === 404 || response.status === 409) {
@@ -770,12 +791,751 @@ function restoreEditorInputs() {
     for (const [key, input] of Object.entries(inputs)) input.value = openedDraft[section][key];
   }
 }
+function messageHandlersDraft() {
+  return editorSection === "message-handlers" && !staleDraft && openedDraft?.state === "Draft" &&
+    publicationRecovery?.target !== openedDraft && sameDraftSelection(openedDraft) ? openedDraft : null;
+}
+
+function clearMessageHandlers() {
+  if (!messageHandlersRead) return;
+  const { controller, timer } = messageHandlersRead;
+  messageHandlersRead = null;
+  messageHandlersDetails.replaceChildren();
+  handlerAddSlot.replaceChildren();
+  handlerAddSlot.hidden = true;
+  show(messageHandlersStatus, "");
+  clearTimeout(timer);
+  controller.abort();
+}
+
+function failMessageHandlersRead(read) {
+  if (!read || read !== messageHandlersRead || read.target !== messageHandlersDraft()) return;
+  if (busy || read.rendered) return;
+  messageHandlersDetails.replaceChildren();
+  handlerAddSlot.replaceChildren();
+  handlerAddSlot.hidden = true;
+  show(messageHandlersStatus, "Could not load HTTP message handlers. Reload Draft to retry.");
+  clearTimeout(read.timer);
+  read.controller.abort();
+}
+
+function appendMessageHandlerDetail(list, label, value) {
+  if (value === undefined) return;
+  const term = document.createElement("dt");
+  const detail = document.createElement("dd");
+  show(term, label);
+  detail.textContent = String(value);
+  list.append(term);
+  list.append(detail);
+}
+
+const handlerMediaTypes = ["", "application/json", "text/plain; charset=utf-8", "application/octet-stream"];
+
+function messageHandlersEditable() {
+  const target = messageHandlersDraft();
+  const read = messageHandlersRead;
+  return target && read?.rendered && read.target === target && read.working ? read : null;
+}
+
+function handlerSnapshot(pair) {
+  return (pair?.handlers || []).map((handler) => {
+    const http = handler.httpRequestReply || {};
+    const mode = http.auth?.mode ?? "none";
+    return {
+      url: http.url ?? "",
+      method: http.method === "POST" ? "POST" : http.method === "GET" ? "GET" : "",
+      timeoutMs: String(http.timeoutMs ?? ""),
+      accept: http.accept ?? "",
+      contentType: http.method === "POST" ? (http.contentType ?? "") : "",
+      mode,
+      secretRef: mode === "basic" ? (http.auth?.secretRef ?? "") : "",
+      query: http.method === "GET" ? (http.query || []).map((item) => [item.name, item.value]) : [],
+    };
+  });
+}
+
+function handlersDirty() {
+  const read = messageHandlersEditable();
+  if (!read) return false;
+  const ids = (pair) => (pair?.handlers || []).map((handler) => handler.id);
+  if (JSON.stringify(ids(read.working)) !== JSON.stringify(ids(read.baseline))) return true;
+  if (JSON.stringify(handlerSnapshot(read.working)) !== JSON.stringify(handlerSnapshot(read.baseline))) return true;
+  return JSON.stringify(read.working.routing ?? null) !== JSON.stringify(read.baseline.routing ?? null);
+}
+
+function validHandlerURL(value) {
+  try {
+    const endpoint = new URL(value);
+    return endpoint.protocol === "https:" && !endpoint.username && !endpoint.password && !endpoint.search && !endpoint.hash;
+  } catch (_) { return false; }
+}
+
+function validHandlerMedia(value) { return handlerMediaTypes.includes(value); }
+
+function validHandlerRef(value) {
+  return typeof value === "string" && value.length <= 255 && /^[a-zA-Z0-9_.-]+(?:\/[a-zA-Z0-9_.-]+)*$/.test(value) && !value.includes("-----BEGIN");
+}
+
+function utf8ByteLength(value) {
+  let encoded;
+  try { encoded = encodeURIComponent(value); }
+  catch (_) { return -1; }
+  let bytes = 0;
+  for (let index = 0; index < encoded.length; index++) {
+    if (encoded[index] === "%") { bytes += 1; index += 2; }
+    else bytes += 1;
+  }
+  return bytes;
+}
+
+function handlerQueryNameOK(name) {
+  return typeof name === "string" && /^[A-Za-z][A-Za-z0-9._-]{0,63}$/.test(name);
+}
+
+function handlerQueryValueOK(value) {
+  if (typeof value !== "string") return false;
+  for (let index = 0; index < value.length; index++) {
+    const code = value.charCodeAt(index);
+    if (code <= 0x1f || (code >= 0x7f && code <= 0x9f)) return false;
+  }
+  const bytes = utf8ByteLength(value);
+  return bytes >= 0 && bytes <= 256;
+}
+
+function markHandlerQuery(query, fields, mark) {
+  if (!Array.isArray(query) || query.length > 8) mark(fields.query?.[0]?.name);
+  const seen = new Set();
+  (Array.isArray(query) ? query : []).forEach((item, queryIndex) => {
+    const name = item?.name;
+    if (!handlerQueryNameOK(name) || seen.has(name)) mark(fields.query?.[queryIndex]?.name);
+    else seen.add(name);
+    if (!handlerQueryValueOK(item?.value)) mark(fields.query?.[queryIndex]?.value);
+  });
+}
+
+function bindHandlerField(read, input, apply) {
+  const generation = read.generation;
+  const update = () => {
+    if (messageHandlersRead !== read || read.generation !== generation || busy || input.disabled) return;
+    apply(input.value);
+    updateDirty();
+  };
+  input.addEventListener("input", update);
+  input.addEventListener("change", update);
+  read.inputs.push(input);
+}
+
+function handlerLabeled(label, control) {
+  const wrap = document.createElement("div");
+  const lab = document.createElement("label");
+  show(lab, label);
+  wrap.append(lab, control);
+  return wrap;
+}
+
+function handlerTextInput(read, label, value, apply) {
+  const input = document.createElement("input");
+  input.type = "text";
+  input.value = value ?? "";
+  input.autocomplete = "off";
+  input.spellcheck = false;
+  bindHandlerField(read, input, apply);
+  return { input, wrap: handlerLabeled(label, input) };
+}
+
+function handlerSelect(read, label, value, options, apply) {
+  const select = document.createElement("select");
+  for (const option of options) {
+    const node = document.createElement("option");
+    node.value = option.value;
+    show(node, option.label);
+    select.append(node);
+  }
+  select.value = value;
+  bindHandlerField(read, select, apply);
+  return { input: select, wrap: handlerLabeled(label, select) };
+}
+
+function normalizedNewHandler(workingHandler, fields, mark) {
+  const source = workingHandler.httpRequestReply || {};
+  const method = source.method === "POST" ? "POST" : source.method === "GET" ? "GET" : "";
+  const http = {};
+  if (!validHandlerURL(source.url)) mark(fields.url);
+  http.url = source.url;
+  if (!method) mark(fields.url);
+  else http.method = method;
+  const timeoutText = String(source.timeoutMs ?? "").trim();
+  const timeout = Number(timeoutText);
+  if (!/^(?:0|[1-9]\d*)$/.test(timeoutText) || timeout < 100 || timeout > 10000) mark(fields.timeout);
+  else http.timeoutMs = timeout;
+  if (!validHandlerMedia(source.accept ?? "")) mark(fields.accept);
+  else if (source.accept) http.accept = source.accept;
+  if (method === "POST") {
+    if (!validHandlerMedia(source.contentType ?? "")) mark(fields.contentType);
+    else if (source.contentType) http.contentType = source.contentType;
+  }
+  const mode = source.auth?.mode ?? "none";
+  if (mode === "basic") {
+    const secretRef = source.auth?.secretRef ?? "";
+    if (!validHandlerRef(secretRef)) mark(fields.secret);
+    http.auth = { mode: "basic", secretRef };
+  } else if (mode !== "none") mark(fields.auth);
+  if (method === "GET" && Array.isArray(source.query) && source.query.length) {
+    http.query = JSON.parse(JSON.stringify(source.query));
+    markHandlerQuery(http.query, fields, mark);
+  }
+  return { id: workingHandler.id, type: "http-request-reply", httpRequestReply: http };
+}
+
+function handlerPayload(read, requireBindings = true) {
+  const copy = JSON.parse(JSON.stringify(read.baseline));
+  const working = read.working;
+  let invalid = null;
+  let rejected = false;
+  const mark = (input) => { rejected = true; if (!invalid && input) invalid = input; };
+  read.unbound = false;
+  const baselineByID = new Map();
+  handlerSnapshot(read.baseline).forEach((snap, index) => {
+    const handler = read.baseline.handlers[index];
+    baselineByID.set(handler.id, { handler, snap });
+  });
+  copy.handlers = (working.handlers || []).map((workingHandler, index) => {
+    const found = baselineByID.get(workingHandler.id);
+    const fields = read.fields[index] || {};
+    if (!found || read.addedIDs?.has(workingHandler.id)) return normalizedNewHandler(workingHandler, fields, mark);
+    const handler = JSON.parse(JSON.stringify(found.handler));
+    const before = found.snap;
+    const after = handlerSnapshot({ handlers: [workingHandler] })[0];
+    if (!before || !after || JSON.stringify(before) === JSON.stringify(after)) return handler;
+    const source = workingHandler.httpRequestReply || {};
+    const http = handler.httpRequestReply;
+    if (before.url !== after.url) {
+      if (!validHandlerURL(source.url)) mark(fields.url);
+      http.url = source.url;
+    }
+    if (before.timeoutMs !== after.timeoutMs) {
+      const timeoutText = String(source.timeoutMs ?? "").trim();
+      const timeout = Number(timeoutText);
+      if (!/^(?:0|[1-9]\d*)$/.test(timeoutText) || timeout < 100 || timeout > 10000) mark(fields.timeout);
+      else http.timeoutMs = timeout;
+    }
+    if (before.accept !== after.accept) {
+      if (!validHandlerMedia(source.accept ?? "")) mark(fields.accept);
+      if (!source.accept) delete http.accept;
+      else http.accept = source.accept;
+    }
+    if (before.method !== after.method) {
+      const method = source.method === "POST" ? "POST" : source.method === "GET" ? "GET" : "";
+      if (!method) mark(fields.method || fields.url);
+      else http.method = method;
+      if (method === "POST") {
+        if (Array.isArray(source.query) && source.query.length) mark(fields.query?.[0]?.name || fields.method || fields.url);
+        else delete http.query;
+      } else if (method === "GET") {
+        if (source.contentType) mark(fields.contentType || fields.method || fields.url);
+        else delete http.contentType;
+      }
+    }
+    if (before.contentType !== after.contentType) {
+      if (http.method === "POST") {
+        if (!validHandlerMedia(source.contentType ?? "")) mark(fields.contentType);
+        if (!source.contentType) delete http.contentType;
+        else http.contentType = source.contentType;
+      } else if (source.contentType) mark(fields.contentType || fields.method || fields.url);
+      else delete http.contentType;
+    }
+    if (before.mode !== after.mode || before.secretRef !== after.secretRef) {
+      const mode = source.auth?.mode ?? "none";
+      if (mode === "basic") {
+        const secretRef = source.auth?.secretRef ?? "";
+        if (!validHandlerRef(secretRef)) mark(fields.secret);
+        http.auth = { mode, secretRef };
+      } else if (mode === "none") delete http.auth;
+      else mark(fields.auth);
+    }
+    if (JSON.stringify(before.query) !== JSON.stringify(after.query) && http.method === "GET") {
+      const query = JSON.parse(JSON.stringify(source.query || []));
+      if (query.length) {
+        http.query = query;
+        markHandlerQuery(query, fields, mark);
+      } else delete http.query;
+    }
+    return handler;
+  });
+  copy.routing = working.routing == null ? null : JSON.parse(JSON.stringify(working.routing));
+  read.invalid = invalid;
+  if (rejected || copy.handlers.some((handler) => !handler)) return null;
+  const pair = UWPMessageHandlers.clonePair(copy);
+  if (requireBindings && !UWPMessageHandlers.bindingsComplete(pair)) {
+    read.unbound = true;
+    return null;
+  }
+  return pair;
+}
+
+function handlerBindingOptions(handlers) {
+  return [
+    ...(handlers || []).filter((handler) => typeof handler.id === "string").map((handler) => ({ value: handler.id })),
+    { value: "legacy", translate: true, label: "Built-in legacy handler" },
+  ];
+}
+
+function bindingControl(read, generation, label, routeID, value, options, includeBlank, mutate) {
+  const select = document.createElement("select");
+  select.bindingSelect = true;
+  select.setAttribute("data-binding-select", routeID ? "route" : "default");
+  if (routeID) select.setAttribute("data-route-id", routeID);
+  if (includeBlank) {
+    const blank = document.createElement("option");
+    blank.value = "";
+    blank.disabled = true;
+    show(blank, "Select default message handler");
+    select.append(blank);
+  }
+  for (const option of options) {
+    const node = document.createElement("option");
+    node.value = option.value;
+    if (option.translate) show(node, option.label);
+    else node.textContent = option.value;
+    select.append(node);
+  }
+  if (value !== "" && ![...select.children].some((node) => node.value === value)) {
+    const extra = document.createElement("option");
+    extra.value = value;
+    extra.textContent = value;
+    select.append(extra);
+  }
+  select.value = value;
+  const previous = value;
+  select.addEventListener("change", () => {
+    if (messageHandlersRead !== read || read.generation !== generation || busy || locked || loading || publicationRecovery || pendingConfirmation || select.disabled) {
+      select.value = previous;
+      return;
+    }
+    const chosen = select.value;
+    if (chosen === "" || chosen === previous) {
+      select.value = previous;
+      return;
+    }
+    let normalized = null;
+    try { normalized = handlerPayload(read, false); }
+    catch (_) { normalized = null; }
+    if (messageHandlersRead !== read || read.generation !== generation) return;
+    if (!normalized) {
+      select.value = previous;
+      setStatus("Check the HTTP message handler fields.", "error");
+      if (read.invalid && typeof read.invalid.focus === "function") read.invalid.focus();
+      return;
+    }
+    let next;
+    try { next = mutate(normalized, chosen); }
+    catch (_) {
+      select.value = previous;
+      setStatus("Could not update HTTP message handler bindings.", "error");
+      return;
+    }
+    if (messageHandlersRead !== read || read.generation !== generation) return;
+    read.working = JSON.parse(JSON.stringify(next));
+    renderMessageHandlers(read);
+    updateDirty();
+  });
+  read.inputs.push(select);
+  const wrap = document.createElement("div");
+  const lab = document.createElement("label");
+  const caption = document.createElement("span");
+  show(caption, label);
+  lab.append(caption);
+  if (routeID) {
+    const idNode = document.createElement("span");
+    idNode.textContent = routeID;
+    idNode.setAttribute("data-route-id", routeID);
+    lab.append(idNode);
+  }
+  wrap.append(lab, select);
+  return wrap;
+}
+
+function appendHandlerBindings(read, blocks, handlers, routing) {
+  const generation = read.generation;
+  const options = handlerBindingOptions(handlers);
+  const routes = routing && Array.isArray(routing.routes) ? routing.routes : [];
+  for (const route of routes) {
+    if (!route || route.enabled !== true || typeof route.id !== "string") continue;
+    blocks.push(bindingControl(read, generation, "Enabled route handler", route.id, String(route.handlerRef ?? ""), options, false,
+      (pair, chosen) => UWPMessageHandlers.rebindEnabledRoute(pair, route.id, chosen)));
+  }
+  const hasDefault = !!routing && Object.prototype.hasOwnProperty.call(routing, "defaultHandlerRef");
+  const currentDefault = hasDefault ? String(routing.defaultHandlerRef ?? "") : "";
+  blocks.push(bindingControl(read, generation, "Default message handler", "", currentDefault, options, !hasDefault || currentDefault === "",
+    (pair, chosen) => UWPMessageHandlers.bindDefaultHandler(pair, chosen)));
+}
+
+function structuralHandlersReady(read) {
+  return messageHandlersRead === read && !!messageHandlersEditable() && !busy && !locked && !loading &&
+    !publicationRecovery && !pendingConfirmation && !saveUnknown && !staleDraft;
+}
+
+function rememberHandlerPair(read, generation, next) {
+  if (messageHandlersRead !== read || read.generation !== generation) return;
+  read.working = JSON.parse(JSON.stringify(next));
+  renderMessageHandlers(read);
+  updateDirty();
+  setStatus("Ready.");
+}
+
+function rejectHandlerStructure(read) {
+  setStatus("Check the HTTP message handler fields.", "error");
+  if (read.invalid && typeof read.invalid.focus === "function") read.invalid.focus();
+}
+
+function appendHandlerDelete(read, block, handlerID) {
+  const generation = read.generation;
+  const button = document.createElement("button");
+  button.type = "button";
+  button.handlerAction = true;
+  button.setAttribute("type", "button");
+  button.setAttribute("data-handler-delete", handlerID);
+  show(button, "Delete HTTP message handler");
+  button.addEventListener("click", () => {
+    if (messageHandlersRead !== read || read.generation !== generation || !structuralHandlersReady(read)) return;
+    let normalized = null;
+    try { normalized = handlerPayload(read, false); }
+    catch (_) { normalized = null; }
+    if (messageHandlersRead !== read || read.generation !== generation) return;
+    if (!normalized) return rejectHandlerStructure(read);
+    let next;
+    try { next = UWPMessageHandlers.removeHandler(normalized, handlerID); }
+    catch (_) {
+      setStatus("Choose another HTTP message handler or the built-in legacy handler before deleting this handler.", "error");
+      return;
+    }
+    read.addedIDs?.delete(handlerID);
+    rememberHandlerPair(read, generation, next);
+  });
+  read.inputs.push(button);
+  block.append(button);
+}
+
+function appendHandlerComposer(read, blocks) {
+  const generation = read.generation;
+  const idInput = document.createElement("input");
+  idInput.type = "text";
+  idInput.autocomplete = "off";
+  idInput.spellcheck = false;
+  idInput.handlerAction = true;
+  idInput.setAttribute("data-handler-add", "id");
+  const urlInput = document.createElement("input");
+  urlInput.type = "text";
+  urlInput.autocomplete = "off";
+  urlInput.spellcheck = false;
+  urlInput.handlerAction = true;
+  urlInput.setAttribute("data-handler-add", "url");
+  const method = document.createElement("select");
+  method.handlerAction = true;
+  method.setAttribute("data-handler-add", "method");
+  for (const value of ["GET", "POST"]) {
+    const option = document.createElement("option");
+    option.value = value;
+    option.textContent = value;
+    method.append(option);
+  }
+  method.value = "GET";
+  const button = document.createElement("button");
+  button.type = "button";
+  button.handlerAction = true;
+  button.setAttribute("type", "button");
+  button.setAttribute("data-handler-add", "add");
+  show(button, "Add HTTP message handler");
+  button.addEventListener("click", () => {
+    if (messageHandlersRead !== read || read.generation !== generation || !structuralHandlersReady(read)) return;
+    let normalized = null;
+    try { normalized = handlerPayload(read, false); }
+    catch (_) { normalized = null; }
+    if (messageHandlersRead !== read || read.generation !== generation) return;
+    if (!normalized) return rejectHandlerStructure(read);
+    const id = idInput.value;
+    const endpoint = urlInput.value;
+    const httpMethod = method.value;
+    const identityOK = id !== "legacy" && /^[A-Za-z][A-Za-z0-9._-]{0,127}$/.test(id);
+    if (!identityOK || normalized.handlers.some((handler) => handler.id === id) ||
+        (httpMethod !== "GET" && httpMethod !== "POST") || !validHandlerURL(endpoint)) {
+      setStatus("Check the HTTP message handler fields.", "error");
+      (identityOK && (httpMethod === "GET" || httpMethod === "POST") ? urlInput : idInput).focus();
+      return;
+    }
+    let next;
+    try {
+      next = UWPMessageHandlers.appendHandler(normalized, {
+        id, type: "http-request-reply", httpRequestReply: { url: endpoint, method: httpMethod, timeoutMs: 3000 },
+      });
+    } catch (_) {
+      setStatus("Could not add the HTTP message handler.", "error");
+      return;
+    }
+    (read.addedIDs ||= new Set()).add(id);
+    rememberHandlerPair(read, generation, next);
+  });
+  read.inputs.push(idInput, urlInput, method, button);
+  blocks.push(
+    handlerLabeled("HTTP handler ID", idInput),
+    handlerLabeled("HTTPS endpoint", urlInput),
+    handlerLabeled("HTTP method", method),
+  );
+  handlerAddSlot.replaceChildren(button);
+  handlerAddSlot.hidden = messageHandlersFields.hidden;
+}
+
+function appendHandlerQueryRemove(read, block, handlerID, queryIndex) {
+  const generation = read.generation;
+  const button = document.createElement("button");
+  button.type = "button";
+  button.handlerAction = true;
+  button.setAttribute("type", "button");
+  button.setAttribute("data-query-remove", handlerID);
+  button.setAttribute("data-query-index", String(queryIndex));
+  show(button, "Remove query parameter");
+  button.addEventListener("click", () => {
+    if (messageHandlersRead !== read || read.generation !== generation || !structuralHandlersReady(read)) return;
+    let normalized = null;
+    try { normalized = handlerPayload(read, false); }
+    catch (_) { normalized = null; }
+    if (messageHandlersRead !== read || read.generation !== generation) return;
+    if (!normalized) return rejectHandlerStructure(read);
+    const next = JSON.parse(JSON.stringify(normalized));
+    const handler = (next.handlers || []).find((item) => item.id === handlerID);
+    const query = handler?.httpRequestReply?.query;
+    if (!handler || handler.httpRequestReply.method !== "GET" || !Array.isArray(query) || queryIndex >= query.length) return;
+    query.splice(queryIndex, 1);
+    if (!query.length) delete handler.httpRequestReply.query;
+    rememberHandlerPair(read, generation, next);
+  });
+  read.inputs.push(button);
+  block.append(button);
+}
+
+function appendHandlerQueryComposer(read, block, handlerID, actions) {
+  const generation = read.generation;
+  const nameInput = document.createElement("input");
+  nameInput.type = "text";
+  nameInput.autocomplete = "off";
+  nameInput.spellcheck = false;
+  nameInput.handlerAction = true;
+  nameInput.setAttribute("data-query-add", "name");
+  nameInput.setAttribute("data-query-handler", handlerID);
+  const valueInput = document.createElement("input");
+  valueInput.type = "text";
+  valueInput.autocomplete = "off";
+  valueInput.spellcheck = false;
+  valueInput.handlerAction = true;
+  valueInput.setAttribute("data-query-add", "value");
+  valueInput.setAttribute("data-query-handler", handlerID);
+  const button = document.createElement("button");
+  button.type = "button";
+  button.handlerAction = true;
+  button.setAttribute("type", "button");
+  button.setAttribute("data-query-add", "add");
+  button.setAttribute("data-query-handler", handlerID);
+  show(button, "Add query parameter");
+  button.addEventListener("click", () => {
+    if (messageHandlersRead !== read || read.generation !== generation || !structuralHandlersReady(read)) return;
+    let normalized = null;
+    try { normalized = handlerPayload(read, false); }
+    catch (_) { normalized = null; }
+    if (messageHandlersRead !== read || read.generation !== generation) return;
+    if (!normalized) return rejectHandlerStructure(read);
+    const name = nameInput.value;
+    const queryValue = valueInput.value;
+    if (!handlerQueryNameOK(name) || !handlerQueryValueOK(queryValue)) {
+      setStatus("Check the HTTP message handler fields.", "error");
+      (handlerQueryNameOK(name) ? valueInput : nameInput).focus();
+      return;
+    }
+    const next = JSON.parse(JSON.stringify(normalized));
+    const handler = (next.handlers || []).find((item) => item.id === handlerID);
+    if (!handler || handler.httpRequestReply?.method !== "GET") return;
+    const query = Array.isArray(handler.httpRequestReply.query) ? handler.httpRequestReply.query : [];
+    if (query.length >= 8 || query.some((item) => item.name === name)) {
+      setStatus("Check the HTTP message handler fields.", "error");
+      nameInput.focus();
+      return;
+    }
+    handler.httpRequestReply.query = query.concat([{ name, value: queryValue }]);
+    rememberHandlerPair(read, generation, next);
+  });
+  read.inputs.push(nameInput, valueInput, button);
+  block.append(handlerLabeled("Fixed query name", nameInput), handlerLabeled("Fixed query value", valueInput));
+  actions.append(button);
+}
+
+function appendHandlerMethod(read, block, handler, fields) {
+  const generation = read.generation;
+  const select = document.createElement("select");
+  select.handlerAction = true;
+  select.setAttribute("data-handler-method", handler.id);
+  for (const value of ["GET", "POST"]) {
+    const option = document.createElement("option");
+    option.value = value;
+    option.textContent = value;
+    select.append(option);
+  }
+  const current = handler.httpRequestReply.method;
+  select.value = current;
+  select.addEventListener("change", () => {
+    if (messageHandlersRead !== read || read.generation !== generation || messageHandlersDraft() !== read.target || !structuralHandlersReady(read)) {
+      select.value = current;
+      return;
+    }
+    const chosen = select.value;
+    if (chosen === current) return;
+    if (chosen !== "GET" && chosen !== "POST") {
+      select.value = current;
+      setStatus("Check the HTTP message handler fields.", "error");
+      return;
+    }
+    let normalized = null;
+    try { normalized = handlerPayload(read, false); }
+    catch (_) { normalized = null; }
+    if (messageHandlersRead !== read || read.generation !== generation) return;
+    if (!normalized) {
+      select.value = current;
+      return rejectHandlerStructure(read);
+    }
+    const next = JSON.parse(JSON.stringify(normalized));
+    const target = (next.handlers || []).find((item) => item.id === handler.id);
+    const replySettings = target?.httpRequestReply;
+    if (!target || target.type !== "http-request-reply" || !replySettings || (replySettings.method !== "GET" && replySettings.method !== "POST")) {
+      select.value = current;
+      return rejectHandlerStructure(read);
+    }
+    if (replySettings.method === chosen) {
+      select.value = chosen;
+      return;
+    }
+    if (chosen === "POST" && Array.isArray(replySettings.query) && replySettings.query.length) {
+      select.value = current;
+      setStatus("Remove all query parameters before switching this handler to POST.", "error");
+      return;
+    }
+    if (chosen === "GET" && replySettings.contentType) {
+      select.value = current;
+      setStatus("Clear HTTP Content-Type before switching this handler to GET.", "error");
+      return;
+    }
+    replySettings.method = chosen;
+    if (chosen === "POST") delete replySettings.query;
+    else delete replySettings.contentType;
+    rememberHandlerPair(read, generation, next);
+  });
+  read.inputs.push(select);
+  fields.method = select;
+  block.append(handlerLabeled("HTTP method", select));
+}
+
+function renderMessageHandlers(read) {
+  read.generation = (read.generation || 0) + 1;
+  read.inputs = [];
+  read.fields = [];
+  const { handlers, routing } = read.working;
+  const blocks = handlers.map((handler, index) => {
+    const http = handler.httpRequestReply;
+    if (!http || !validHandlerURL(http.url) || !["GET", "POST"].includes(http.method) || http.auth && !["none", "basic"].includes(http.auth.mode)) throw new Error("Invalid HTTP handler.");
+    const block = document.createElement("div");
+    block.className = "http-handler-card";
+    const list = document.createElement("dl");
+    list.className = "http-handler-meta";
+    appendMessageHandlerDetail(list, "HTTP handler ID", handler.id);
+    appendMessageHandlerDetail(list, "HTTP handler type", handler.type);
+    block.append(list);
+    const fields = { query: [] };
+    appendHandlerMethod(read, block, handler, fields);
+    const url = handlerTextInput(read, "HTTPS endpoint", http.url, (value) => { http.url = value; });
+    const timeout = handlerTextInput(read, "HTTP timeout (ms)", String(http.timeoutMs ?? ""), (value) => { http.timeoutMs = value; });
+    const accept = handlerSelect(read, "HTTP Accept", http.accept ?? "", handlerMediaTypes.map((value) => ({ value, label: value || "HTTP Accept" })), (value) => { http.accept = value; });
+    fields.url = url.input; fields.timeout = timeout.input; fields.accept = accept.input;
+    block.append(url.wrap, timeout.wrap, accept.wrap);
+    if (http.method === "POST") {
+      const contentType = handlerSelect(read, "HTTP Content-Type", http.contentType ?? "", handlerMediaTypes.map((value) => ({ value, label: value || "HTTP Content-Type" })), (value) => { http.contentType = value; });
+      fields.contentType = contentType.input;
+      block.append(contentType.wrap);
+    }
+    const mode = http.auth?.mode ?? "none";
+    const secret = handlerTextInput(read, "HTTP authorization reference", mode === "basic" ? http.auth.secretRef ?? "" : "", (value) => {
+      http.auth = { mode: "basic", secretRef: value };
+    });
+    secret.input.forceDisabled = mode !== "basic";
+    const auth = handlerSelect(read, "HTTP authorization mode", mode, [
+      { value: "none", label: "No HTTP authorization" },
+      { value: "basic", label: "HTTP Basic authorization" },
+    ], (value) => {
+      secret.input.forceDisabled = value !== "basic";
+      if (value === "basic") http.auth = { mode: "basic", secretRef: secret.input.value };
+      else { secret.input.value = ""; http.auth = { mode: "none" }; }
+    });
+    fields.auth = auth.input; fields.secret = secret.input;
+    block.append(auth.wrap, secret.wrap);
+    const actions = document.createElement("div");
+    actions.className = "studio-action-row";
+    if (http.method === "GET") {
+      (http.query ?? []).forEach((item, queryIndex) => {
+        const name = handlerTextInput(read, "Fixed query name", item.name, (value) => { item.name = value; });
+        const queryValue = handlerTextInput(read, "Fixed query value", item.value, (value) => { item.value = value; });
+        fields.query.push({ name: name.input, value: queryValue.input });
+        block.append(name.wrap, queryValue.wrap);
+        appendHandlerQueryRemove(read, block, handler.id, queryIndex);
+      });
+      appendHandlerQueryComposer(read, block, handler.id, actions);
+    }
+    read.fields[index] = fields;
+    appendHandlerDelete(read, actions, handler.id);
+    block.append(actions);
+    return block;
+  });
+  if (handlers.length && routing) {
+    const list = document.createElement("dl");
+    list.className = "http-handler-meta";
+    appendMessageHandlerDetail(list, "Configured message routes", routing.routes?.length ?? 0);
+    blocks.push(list);
+  }
+  appendHandlerBindings(read, blocks, handlers, routing);
+  appendHandlerComposer(read, blocks);
+  messageHandlersDetails.replaceChildren(...blocks);
+  read.rendered = true;
+  show(messageHandlersStatus, handlers.length ? "HTTP message handlers loaded." : "No HTTP message handlers are configured.");
+}
+
+async function loadMessageHandlers() {
+  const target = messageHandlersDraft();
+  if (!target || messageHandlersRead?.target === target) return;
+  clearMessageHandlers();
+  const controller = new AbortController();
+  const read = { target, controller };
+  messageHandlersRead = read;
+  read.timer = setTimeout(() => failMessageHandlersRead(read), 5000);
+  show(messageHandlersStatus, "Loading HTTP message handlers…");
+  try {
+    const pair = await UWPMessageHandlers.read({ workspaceID: target.workspaceID, configurationID: target.configurationID,
+      versionID: target.id, state: target.state }, requestJSON, controller.signal);
+    if (controller.signal.aborted || messageHandlersRead !== read || messageHandlersDraft() !== target) return;
+    read.baseline = pair;
+    read.working = JSON.parse(JSON.stringify(pair));
+    read.inputs = [];
+    read.fields = [];
+    renderMessageHandlers(read);
+  } catch (_) {
+    if (!controller.signal.aborted) failMessageHandlersRead(read);
+  } finally {
+    clearTimeout(read.timer);
+  }
+}
+
 guardChoice(sectionChoice, () => {
-  if (loading || !["listener", "timeouts", "tls", "api-key"].includes(sectionChoice.value)) { restoreChoices(); return; }
+  if (loading || !["listener", "timeouts", "tls", "api-key", "message-handlers"].includes(sectionChoice.value)) { restoreChoices(); return; }
+  const changed = editorSection !== sectionChoice.value;
   editorSection = sectionChoice.value;
   restoreEditorInputs();
   if (!staleDraft && !saveUnknown) draftStatus("Editing section changed. No unsaved changes.");
   syncControls();
+  if (changed && editorSection === "message-handlers") void loadMessageHandlers();
 }, "Discard local Draft edits and change the editing section?");
 function editorScope() {
   return { workspaceID: selectedID(workspaceChoice, workspaces), configurationID: selectedID(configurationChoice, configurations) };
@@ -807,6 +1567,7 @@ function showDraftChoices(versions, retained = null) {
 }
 
 function applyDraftList(versions, scope, selected = null) {
+  clearMessageHandlers();
   showDraftChoices(versions);
   openedDraft = selected ? { ...selected, workspaceID: scope.workspaceID } : null;
   staleDraft = null;
@@ -819,6 +1580,7 @@ function applyDraftList(versions, scope, selected = null) {
   draftStatus(openedDraft ? "Draft opened. Choose an editing section."
     : drafts.size ? "Select a Draft to open it." : "No Drafts in this Configuration.");
   rememberChoices();
+  if (editorSection === "message-handlers") void loadMessageHandlers();
 }
 
 function openDraftEditor(versions, target, selected) {
@@ -1051,6 +1813,7 @@ openCreatedDraftButton.addEventListener("click", async () => {
 });
 
 async function loadDrafts(versionID) {
+  clearMessageHandlers();
   const discovering = versionID === undefined;
   const retrying = discovering && draftDiscoveryFailed;
   const target = openedDraft?.id === versionID ? openedDraft : null;
@@ -1149,7 +1912,77 @@ function readSecretReferences(inputs) {
   return values;
 }
 
+function handlerOutcomeUnknown(error) {
+  if (!error || error.name === "AbortError") return true;
+  const status = error.status;
+  return typeof status !== "number" || status >= 500 || status === 409;
+}
+
+async function saveMessageHandlers() {
+  if (!openedDraft || staleDraft || saveUnknown || !dirty()) return;
+  const read = messageHandlersEditable();
+  const target = openedDraft;
+  if (!read || read.target !== target) return;
+  let payload;
+  try {
+    const scope = editorScope();
+    if (selectedID(draftChoice, drafts) !== target.id || scope.workspaceID !== target.workspaceID || scope.configurationID !== target.configurationID) throw new LocalError("Draft selection changed. Reload before saving.");
+    read.unbound = false;
+    payload = handlerPayload(read, true);
+    if (!payload) {
+      setStatus(read.unbound ? "Bind every declared HTTP message handler before saving." : "Check the HTTP message handler fields.", "error");
+      if (!read.unbound) read.invalid?.focus();
+      return;
+    }
+  } catch (error) {
+    setStatus(error instanceof LocalError ? error.copy : "Check the HTTP message handler fields.", "error");
+    return;
+  }
+  invalidateLists();
+  busy = true;
+  syncControls();
+  setStatus("Saving HTTP message handlers…");
+  let focusStatus = false;
+  try {
+    const saved = await UWPMessageHandlers.save({
+      workspaceID: target.workspaceID, configurationID: target.configurationID, versionID: target.id, state: target.state,
+    }, payload, requestJSON);
+    if (messageHandlersRead !== read || messageHandlersDraft() !== target) {
+      saveUnknown = true;
+      draftStatus("Save outcome unknown. Edits retained; use Reload Draft to reconcile before saving again.");
+      setStatus("The save outcome is unknown.", "error");
+      focusStatus = true;
+      return;
+    }
+    read.baseline = saved;
+    read.working = JSON.parse(JSON.stringify(saved));
+    read.addedIDs = new Set();
+    read.inputs = [];
+    read.fields = [];
+    read.rendered = false;
+    renderMessageHandlers(read);
+    publishNeedsReload = true;
+    draftStatus("The stored Draft changed. Reload Draft before publishing.");
+    setStatus("HTTP message handlers saved to the existing Draft. It has not been published.", "success");
+    focusStatus = true;
+  } catch (error) {
+    if (messageHandlersRead !== read || messageHandlersDraft() !== target) return;
+    saveUnknown = handlerOutcomeUnknown(error);
+    draftStatus(saveUnknown
+      ? "Save outcome unknown. Edits retained; use Reload Draft to reconcile before saving again."
+      : "Save failed. Unsaved Draft changes are retained.");
+    setStatus(saveUnknown ? "The save outcome is unknown." : "HTTP message handler settings were rejected. Unsaved changes are retained.", "error");
+    focusStatus = true;
+  } finally {
+    busy = false;
+    restoreChoices();
+    syncControls();
+    if (focusStatus) statusOutput.focus();
+  }
+}
+
 async function saveDraft() {
+  if (editorSection === "message-handlers") return saveMessageHandlers();
   if (!openedDraft || staleDraft || saveUnknown || !dirty()) return;
   const target = openedDraft;
   const section = editorSection;
@@ -1234,6 +2067,7 @@ function draftUnavailableReason(current) {
 
 function markDraftStale(target, reason) {
   if (!sameDraftSelection(target)) return false;
+  clearMessageHandlers();
   staleDraft = reason === "non-Draft" ? "This version is no longer a Draft. Your edits are still in the form."
     : "This Draft is unavailable. Your edits are still in the form.";
   draftStatus(staleDraft);
@@ -1332,6 +2166,7 @@ async function publishDraft(target) {
       $("result-url-warning").hidden = true;
       result.hidden = false;
       openedDraft = null;
+      clearMessageHandlers();
       publicationRecovery = { target, outcome: "published" };
     } catch (error) {
       if (error instanceof RequestError && error.status === 400) {
@@ -1419,6 +2254,7 @@ startAnotherButton.addEventListener("click", (event) => {
   }, "Discard local Draft edits?", true);
 });
 if (typeof UWPOperator !== "undefined") UWPOperator.onResume(async () => {
+  if (sourcePreviewMode) return closeRetainedSourcePreview();
   if (publicationRecovery) return refreshPublication();
   if (createPublishRecovery) return checkSavedVersion();
   if (!openedDraft) return;
@@ -1434,8 +2270,91 @@ if (typeof UWPOperator !== "undefined") UWPOperator.onResume(async () => {
   }
   syncControls();
 });
+let sourcePreviewMode = false;
+let sourcePreviewController = null;
+
+function closeRetainedSourcePreview() {
+  const current = sourcePreviewController;
+  sourcePreviewController = null;
+  if (current) current.dispose();
+  const status = $("source-preview-status");
+  const details = $("source-preview-details");
+  const copy = $("source-preview-copy");
+  if (details) {
+    details.textContent = "";
+    if (typeof details.replaceChildren === "function") details.replaceChildren();
+  }
+  if (copy) copy.disabled = true;
+  if (status) show(status, "Source preview closed. Return to Dashboard and open it again.");
+}
+
+function copiedDraftIsExact(source, draft) {
+  if (!draft || typeof draft !== "object" || Array.isArray(draft)) return false;
+  const workspaceID = draft.workspaceID;
+  const configurationID = draft.configurationID;
+  const versionID = draft.versionID;
+  if (![workspaceID, configurationID, versionID].every((id) =>
+    typeof id === "number" && Number.isSafeInteger(id) && id >= 1)) return false;
+  if (workspaceID !== source.workspaceID || configurationID !== source.configurationID) return false;
+  if (draft.state !== "Draft" || versionID === source.versionID) return false;
+  return validCreationTime(draft.createdAt);
+}
+
+function freshDraftURL(draft) {
+  const url = new URL(window.location.href);
+  url.hash = "";
+  url.pathname = "/";
+  for (const key of [...url.searchParams.keys()]) url.searchParams.delete(key);
+  url.searchParams.set("workspaceId", String(draft.workspaceID));
+  url.searchParams.set("configurationId", String(draft.configurationID));
+  url.searchParams.set("versionId", String(draft.versionID));
+  url.searchParams.set("createdAt", draft.createdAt);
+  return url.href;
+}
+
+function startSourcePreview(params) {
+  sourcePreviewMode = true;
+  const editor = $("studio-editor-panel");
+  const panel = $("source-preview-panel");
+  const status = $("source-preview-status");
+  const details = $("source-preview-details");
+  const copy = $("source-preview-copy");
+  if (editor) {
+    editor.hidden = true;
+    editor.inert = true;
+  }
+  result.hidden = true;
+  locked = true;
+  syncControls();
+  if (panel) panel.hidden = false;
+  if (copy) copy.disabled = true;
+  const target = typeof UWPMessageHandlers !== "undefined" && typeof UWPMessageHandlers.parseSourcePreviewTarget === "function"
+    ? UWPMessageHandlers.parseSourcePreviewTarget(params) : null;
+  if (!target || typeof UWPSourcePreview === "undefined" || typeof UWPSourcePreview.mount !== "function" || !status || !details || !copy) {
+    if (status) show(status, "Source preview is unavailable. Return to Dashboard.");
+    return;
+  }
+  sourcePreviewController = UWPSourcePreview.mount({
+    status,
+    details,
+    copyButton: copy,
+    target,
+    requestJSON,
+    onCreated(draft) {
+      if (!sourcePreviewController || !copiedDraftIsExact(target, draft)) return;
+      try {
+        window.location.assign(freshDraftURL(draft));
+      } catch (_) {
+        show(status, "Draft was created but could not open. Return to Dashboard.");
+      }
+    },
+  });
+}
+
 const startupParams = new URL(window.location.href).searchParams;
-if (dashboardContextKeys.some((key) => startupParams.has(key))) {
+if (startupParams.has("sourcePreview")) {
+  startSourcePreview(startupParams);
+} else if (dashboardContextKeys.some((key) => startupParams.has(key))) {
   mode.value = "existing-draft";
   showModeFields();
   rememberChoices();

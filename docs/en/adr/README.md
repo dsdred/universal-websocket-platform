@@ -20,3 +20,4 @@ Accepted ADRs are immutable historical records. If a decision changes, add a new
 - [`0005-production-runtime-observation.md`](0005-production-runtime-observation.md) — Draft proposal for sampled Runtime lifecycle observation, source evidence and validity; production admission blocked.
 - [`0006-persistent-configuration-storage.md`](0006-persistent-configuration-storage.md) — SQLite configuration storage, transaction boundaries and operating profile.
 - [ADR-0007](0007-operator-security.md) — operator access, credentials, sessions and deployment profiles.
+- [ADR-0008](0008-http-request-reply-handler.md) — typed HTTP Request–Reply Handler, outbound admission, and execution guarantees.

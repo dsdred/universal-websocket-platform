@@ -2,7 +2,7 @@
 const RuntimeDashboard = (() => {
   const { message, show } = ControlLanguage;
   const $ = (name) => document.getElementById("runtime-" + name);
-  const card = $("card"), facts = $("facts"), notice = $("status");
+  const card = $("card"), primaryFacts = $("primary-facts"), detailFacts = $("details-facts"), notice = $("status");
   const start = $("start"), stop = $("stop"), refresh = $("refresh");
   const records = new Map();
   let selected;
@@ -46,33 +46,40 @@ const RuntimeDashboard = (() => {
       (!ready && commands.has("start") && !commands.get("start").confirmed);
     refresh.disabled = scope.busy;
     const rows = [
-      ["Published version", scope.published && message("v{0} · ID {1}", scope.published.number, scope.published.id)],
-      ["Runtime lifecycle", value && message(value.state)],
+      ["Published version", scope.published && message("v{0} · ID {1}", scope.published.number, scope.published.id), true],
+      ["Runtime lifecycle", value && message(value.state), true],
       ["Running version ID", value?.runningVersionId],
-      ["Instance ID", value?.instanceId],
-      ["Attempt ID", value?.attemptId],
-      ["Attempt version ID", value?.attemptVersionId],
       ["Confirmed bind", value?.address],
       ["Protocol", value?.protocol?.toUpperCase()],
       ["Admission barrier", value?.blocked && message(barrierMessage[value.reason] || value.reason || "unresolved_command")],
       ["Last command", value?.lastCommand && message("{0} · {1}", message(value.lastCommand.operation), message(value.lastCommand.outcome || value.lastCommand.state))],
       ["Last command reason", value?.lastCommand?.reason && message(value.lastCommand.reason)],
     ];
+    const details = [
+      ["Instance ID", value?.instanceId, true],
+      ["Attempt ID", value?.attemptId, true],
+      ["Attempt version ID", value?.attemptVersionId, true],
+    ];
     if (value?.recovery) {
       rows.push(["Recovery status", message(value.recovery.state === "verified_release" ? "Recovery verified" : "Recovery deferred")]);
       if (value.recovery.historicalAttemptId) {
-        rows.push(["Historical Attempt ID", value.recovery.historicalAttemptId]);
+        details.push(["Historical Attempt ID", value.recovery.historicalAttemptId, true]);
         const recovered = value.recovery.historicalBasis === "RecoveryReconciled";
-        rows.push(["Historical outcome", message(recovered ? "Attempt reconciled after process loss" : "Owner shutdown confirmed")]);
+        details.push(["Historical outcome", message(recovered ? "Attempt reconciled after process loss" : "Owner shutdown confirmed"), true]);
       }
     }
-    facts.replaceChildren();
-    for (const [label, value] of rows) {
-      const term = document.createElement("dt"), description = document.createElement("dd");
-      show(term, label);
-      show(description, value || "—");
-      facts.append(term, description);
+    function renderFacts(target, entries) {
+      target.replaceChildren();
+      for (const [label, value, alwaysVisible] of entries) {
+        const term = document.createElement("dt"), description = document.createElement("dd");
+        show(term, label);
+        show(description, value || "—");
+        term.hidden = description.hidden = !alwaysVisible && !value;
+        target.append(term, description);
+      }
     }
+    renderFacts(primaryFacts, rows);
+    renderFacts(detailFacts, details);
     show(notice, scope.notice);
   }
 

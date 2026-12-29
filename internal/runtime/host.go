@@ -10,6 +10,7 @@ import (
 	"github.com/dsdred/universal-websocket-platform/internal/runtimeconfig"
 	"github.com/dsdred/universal-websocket-platform/internal/runtimediagnostics"
 	"github.com/dsdred/universal-websocket-platform/internal/secretresolver"
+	"github.com/dsdred/universal-websocket-platform/internal/session"
 	"github.com/dsdred/universal-websocket-platform/internal/sessionmanager"
 )
 
@@ -66,6 +67,8 @@ type DefaultHost struct {
 	reportError       func(error)
 	diagnostics       runtimediagnostics.Producer
 	admission         admissionGate
+	prepareHandlers   PrepareHandlers
+	outbound          outboundAttempt
 	capabilities      *handshakeCapabilities
 	runtimeListener   listener.Listener
 	sessionManager    *sessionmanager.Manager
@@ -164,8 +167,8 @@ func newHostWithDiagnostics(
 			resolver secretresolver.Resolver,
 			handler message.Handler,
 		) (runtimeComposition, error) {
-			return composeRuntimeForStartupWithDiagnostics(ctx, snapshot, resolver, handler, host.capabilities,
-				host.reportError, host.diagnostics)
+			return composeRuntimeWithDiagnostics(ctx, snapshot, resolver, handler, host.capabilities,
+				host.reportError, host.diagnostics, host.prepareMessageRouter(ctx, snapshot, resolver), session.NewTransactionalDispatcherWithIdleTimeout)
 		}
 	} else {
 		host.compose = func(

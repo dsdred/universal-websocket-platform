@@ -12,6 +12,8 @@
   <script src="/configuration-studio/control-navigation.js" defer></script>
   <script src="/configuration-studio/operator.js" defer></script>
   <script src="/configuration-studio/configuration-name.js" defer></script>
+  <script src="/configuration-studio/message-handlers-editor.js" defer></script>
+  <script src="/configuration-studio/source-preview.js" defer></script>
   <script src="/configuration-studio/studio.js" defer></script>
 </head>
 <body>
@@ -37,7 +39,6 @@
       <span class="nav-label" data-i18n>System</span>
       <a href="/dashboard#availability" data-i18n>API availability</a>
     </nav>
-    <button id="operator-logout" type="button" data-i18n>Sign out</button>
     <p id="operator-logout-status" role="status"></p>
     <p class="sidebar-note"><span data-i18n>Operator access</span><br><span data-i18n>Protected Control Service</span></p>
   </aside>
@@ -58,6 +59,9 @@
       <button class="language-control" id="control-language" type="button" aria-label="EN (English). Switch to Russian.">
         <span id="control-language-code">EN</span>
       </button>
+      <button id="operator-logout" type="button" aria-label="Sign out" data-i18n-label data-tooltip="Sign out">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M10 17l5-5-5-5M15 12H3M12 3h7a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-7"/></svg>
+      </button>
     </div>
   </div>
   <main class="shell">
@@ -76,7 +80,7 @@
       </ul>
     </aside>
 
-    <section class="panel" aria-labelledby="configuration-heading">
+    <section id="studio-editor-panel" class="panel" aria-labelledby="configuration-heading">
       <h2 id="configuration-heading" data-i18n>Create or edit a Draft</h2>
       <form id="configuration-form" novalidate>
         <label for="creation-mode" data-i18n>Action</label>
@@ -109,8 +113,9 @@
             <option value="timeouts" data-i18n>Timeouts</option>
             <option value="tls" data-i18n>TLS Secret References</option>
             <option value="api-key" data-i18n>API-key Secret Reference</option>
+            <option value="message-handlers" data-i18n>HTTP message handlers</option>
           </select>
-          <p data-i18n>Save updates only the selected section of this Draft. Concurrent edits by other clients can overwrite that section.</p>
+          <p id="draft-section-save-note" data-i18n>Save updates only the selected section of this Draft. Concurrent edits by other clients can overwrite that section.</p>
         </div>
         <div id="workspace-fields">
           <label for="workspace-name" data-i18n>Workspace name</label>
@@ -165,13 +170,29 @@
           <input id="api-key-ref" type="text" maxlength="255" autocomplete="off" spellcheck="false" disabled>
           <p data-i18n>Saving this section sets one required X-API-Key provider. Enter the deployment reference.</p>
         </div>
-        <button id="submit-button" type="submit" data-i18n>Create and publish</button>
+        <section id="message-handlers-fields" aria-labelledby="message-handlers-heading" hidden>
+          <h3 id="message-handlers-heading" data-i18n>HTTP message handlers</h3>
+          <p id="message-handlers-status" class="status" role="status" aria-live="polite"></p>
+          <div id="message-handlers-details"></div>
+        </section>
+        <div class="studio-action-row">
+          <div id="message-handler-add-slot" hidden></div>
+          <button id="submit-button" type="submit" data-i18n>Create and publish</button>
+        </div>
         <button id="create-draft-only" type="submit" data-i18n>Create Draft</button>
       </form>
 
       <p><a href="/dashboard" target="_blank" rel="noopener" data-i18n>Inspect current resources in Dashboard</a></p>
       <button id="start-another" type="button" hidden data-i18n>Start another action</button>
       <p id="flow-status" class="status" role="status" aria-live="polite" tabindex="-1" data-i18n>Ready.</p>
+    </section>
+
+    <section id="source-preview-panel" class="panel" aria-labelledby="source-preview-heading" hidden>
+      <h2 id="source-preview-heading" data-i18n>Source preview</h2>
+      <p id="source-preview-status" class="status" role="status" aria-live="polite"></p>
+      <div id="source-preview-details"></div>
+      <button id="source-preview-copy" type="button" disabled data-i18n>Copy source into a new Draft</button>
+      <p><a href="/dashboard" data-i18n>Dashboard</a></p>
     </section>
 
     <section id="result" class="panel result" aria-labelledby="result-heading" hidden>
