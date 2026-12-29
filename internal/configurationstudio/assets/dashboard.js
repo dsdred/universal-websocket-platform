@@ -264,20 +264,36 @@
   rebaseButton.addEventListener("click", rebaseEdits);
   $("metadata-form").addEventListener("submit", saveMetadata);
   $("metadata-language").addEventListener("click", () => $("control-language").click());
-  function draftLink(version) {
-    if (version.state !== "Draft" || typeof version.createdAt !== "string" ||
+  function canonicalCreatedAt(version) {
+    if (typeof version.createdAt !== "string" ||
         !/^\d{4}-\d{2}-\d{2}T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d{1,9})?(?:Z|[+-]\d{2}:\d{2})$/.test(version.createdAt) ||
         !Number.isFinite(Date.parse(version.createdAt))) return null;
     const date = version.createdAt.slice(0, 10);
     if (new Date(date).toISOString().slice(0, 10) !== date) return null;
-    const query = new URLSearchParams({
-      workspaceId: workspace.value, configurationId: configuration.value,
-      versionId: version.id, createdAt: version.createdAt,
-    });
+    return version.createdAt;
+  }
+  function studioLink(version, label, preview) {
+    const createdAt = canonicalCreatedAt(version);
+    if (!createdAt) return null;
+    const query = new URLSearchParams();
+    if (preview) query.set("sourcePreview", "1");
+    query.set("workspaceId", workspace.value);
+    query.set("configurationId", configuration.value);
+    query.set("versionId", version.id);
+    query.set("createdAt", createdAt);
     const link = document.createElement("a");
     link.href = `/?${query}`;
-    show(link, "Open in Studio");
+    show(link, label);
     return link;
+  }
+  function draftLink(version) {
+    if (version.state !== "Draft") return null;
+    return studioLink(version, "Open in Studio", false);
+  }
+  function sourcePreviewLink(version) {
+    if ((version.state !== "Published" && version.state !== "Archived") ||
+        !id(version.id) || !id(Number(workspace.value)) || !id(Number(configuration.value))) return null;
+    return studioLink(version, "Source preview", true);
   }
   class ViewError extends Error {
     constructor(copy) { super(); this.copy = copy; }
@@ -413,6 +429,17 @@
       RuntimeDashboard.select(workspace.value, parent, versions.find((version) => version.state === "Published"));
     }
   }
+  function handlerSummaryNode(version) {
+    if (!Object.hasOwn(version, "handlerSummary")) return null;
+    const summary = version.handlerSummary;
+    const keys = object(summary) ? Object.keys(summary).sort() : [];
+    const count = object(summary) ? summary.count : undefined;
+    const valid = keys.length === 2 && keys[0] === "count" && keys[1] === "type" &&
+      summary.type === "http-request-reply" && Number.isInteger(count) && count >= 1 && count <= 16;
+    const line = document.createElement("div");
+    show(line, valid ? message("HTTP message handlers: {0}", count) : "HTTP message handler summary is unavailable.");
+    return line;
+  }
   function renderVersions() {
     if (versions === null) return;
     const state = versionFilter.value;
@@ -426,14 +453,22 @@
       const versionLabel = document.createElement("span");
       show(versionLabel, message("v{0} · ID {1}", v.number, v.id));
       versionCell.append(versionLabel);
-      const link = draftLink(v);
+      const link = draftLink(v) || sourcePreviewLink(v);
       if (link) versionCell.append(document.createElement("br"), link);
+      const summaryLine = handlerSummaryNode(v);
+      if (summaryLine) versionCell.append(summaryLine);
       row.append(versionCell);
-      for (const text of [v.state, v.listener && v.listener.host && v.listener.port ? message("{0} / {1}", v.listener.host, v.listener.port) : "Unavailable", message("{0}", timestamp(v.updatedAt))]) {
+      const stateCell = document.createElement("td");
+      stateCell.className = "version-state";
+      const stateBadge = document.createElement("span");
+      stateBadge.className = "badge";
+      show(stateBadge, v.state);
+      stateCell.append(stateBadge);
+      row.append(stateCell);
+      for (const text of [v.listener && v.listener.host && v.listener.port ? message("{0} / {1}", v.listener.host, v.listener.port) : "Unavailable", message("{0}", timestamp(v.updatedAt))]) {
         const cell = document.createElement("td"); show(cell, text); row.append(cell);
       }
       row.append(timeoutsCell(v.listener?.timeouts));
-      row.children[1].className = "badge";
       $("versions").append(row);
     }
     const count = state === "all" || !versions.length

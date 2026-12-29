@@ -56,6 +56,18 @@ func (r *MemoryConfigurationVersionRepository) Get(id uint64) (ConfigurationVers
 	return cloneConfigurationVersion(version), nil
 }
 
+// GetForConfiguration returns the Version only if it belongs to its requested Configuration.
+func (r *MemoryConfigurationVersionRepository) GetForConfiguration(configurationID, id uint64) (ConfigurationVersion, error) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+
+	version, exists := r.versions[id]
+	if !exists || version.ConfigurationID != configurationID {
+		return ConfigurationVersion{}, ErrConfigurationVersionNotFound
+	}
+	return cloneConfigurationVersion(version), nil
+}
+
 // ListByConfiguration returns Configuration Versions ordered by Number.
 func (r *MemoryConfigurationVersionRepository) ListByConfiguration(configurationID uint64) ([]ConfigurationVersion, error) {
 	r.mu.RLock()
@@ -133,5 +145,6 @@ func cloneConfigurationVersion(version ConfigurationVersion) ConfigurationVersio
 		version.Authentication = cloneAuthenticationSettings(version.Authentication)
 	}
 	version.Routing = cloneRoutingSettings(version.Routing)
+	version.Handlers = CloneHandlerDefinitions(version.Handlers)
 	return version
 }

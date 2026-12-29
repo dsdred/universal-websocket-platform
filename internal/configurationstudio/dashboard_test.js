@@ -491,6 +491,15 @@ test("nested selection and Refresh preserve IDs, show actual versions, never dis
   assert.doesNotMatch(app.nodes.versions.textContent, /Published/);
 });
 
+function dictionaryCopy(copy) {
+  const key = JSON.stringify(copy);
+  const at = languageScript.indexOf(key);
+  assert.notEqual(at, -1, copy);
+  const match = languageScript.slice(at + key.length).match(/^\s*[:,]\s*"((?:\\.|[^"\\])*)"/);
+  assert.ok(match, copy);
+  return JSON.parse(`"${match[1]}"`);
+}
+
 test("only identifiable Draft rows link to their exact Studio context, in either language", async () => {
   const versions = `${base}/1/configurations/3/versions`;
   const createdAt = "2026-01-02T03:04:05.123456789+05:00";
@@ -498,24 +507,112 @@ test("only identifiable Draft rows link to their exact Studio context, in either
   const app = populated({ [versions]: [
     item(1, "Archived", createdAt), item(2, "Published", createdAt), item(3, "Draft", undefined),
     item(4, "Draft", "2026-02-31T00:00:00Z"), item(5, "Draft", createdAt),
+    item(6, "Published", "2026-02-31T00:00:00Z"), item(7, "Archived", "2026-02-31T00:00:00Z"),
   ] });
   await settle();
   await app.select("workspace", "1"); await app.select("configuration", "3");
+  const rowLinks = (id) => app.nodes.versions.children
+    .find((row) => row.children[0].children[0].textContent.endsWith("ID " + id))
+    .children[0].children.filter((child) => child.tag === "a");
+  for (const id of [7, 6, 4, 3]) assert.equal(rowLinks(id).length, 0);
   const actions = app.nodes.versions.children.flatMap((row) => row.children[0].children.filter((child) => child.tag === "a"));
-  assert.equal(actions.length, 1);
-  const [action] = actions;
+  assert.equal(actions.length, 3);
+  const [action, published, archived] = actions;
   assert.equal(action.textContent, "Open in Studio");
+  assert.equal(published.textContent, "Source preview");
+  assert.equal(archived.textContent, "Source preview");
   const url = new URL(action.href, "http://localhost");
+  const publishedUrl = new URL(published.href, "http://localhost");
+  const archivedUrl = new URL(archived.href, "http://localhost");
   assert.equal(url.pathname, "/");
-  assert.deepEqual(Object.fromEntries(url.searchParams), {
-    workspaceId: "1", configurationId: "3", versionId: "5", createdAt,
-  });
+  assert.equal(publishedUrl.pathname, "/");
+  assert.equal(archivedUrl.pathname, "/");
+  assert.deepEqual([...url.searchParams.entries()], [
+    ["workspaceId", "1"], ["configurationId", "3"], ["versionId", "5"], ["createdAt", createdAt],
+  ]);
+  assert.deepEqual([...publishedUrl.searchParams.entries()], [
+    ["sourcePreview", "1"], ["workspaceId", "1"], ["configurationId", "3"], ["versionId", "2"], ["createdAt", createdAt],
+  ]);
+  assert.deepEqual([...archivedUrl.searchParams.entries()], [
+    ["sourcePreview", "1"], ["workspaceId", "1"], ["configurationId", "3"], ["versionId", "1"], ["createdAt", createdAt],
+  ]);
   const count = app.requests.length;
+  const sourcePreviewRu = dictionaryCopy("Source preview");
   await app.nodes["control-language"].fire("click");
   assert.equal(action.textContent, "Открыть в Studio");
+  assert.equal(published.textContent, sourcePreviewRu);
+  assert.equal(archived.textContent, sourcePreviewRu);
   assert.equal(new URL(action.href, "http://localhost").href, url.href);
+  assert.equal(new URL(published.href, "http://localhost").href, publishedUrl.href);
+  assert.equal(new URL(archived.href, "http://localhost").href, archivedUrl.href);
   assert.equal(app.requests.length, count);
   assert.ok(app.requests.every(({ options }) => options.method === "GET"));
+});
+
+test("source preview stays on the same immutable row and does nothing until the link is clicked", async () => {
+  const versions = `${base}/1/configurations/3/versions`;
+  const createdAt = "2026-01-02T03:04:05.123456789+05:00";
+  const canary = "https://canary.example/raw?q=CANARY-QUERY CANARY-AUTH CANARY-CERTREF CANARY-HANDLER CANARY-METADATA";
+  const item = (id, state) => ({
+    id, configurationId: 3, number: id, state, createdAt, updatedAt: "2026-04-04T00:00:00Z",
+    listener: { host: "::1", port: 8080 },
+    sourceUrl: canary, authorization: "CANARY-AUTH", certificateRef: "CANARY-CERTREF",
+    handlerRef: "CANARY-HANDLER", metadata: "CANARY-METADATA",
+  });
+  const app = populated({ [versions]: [item(5, "Draft"), item(2, "Published"), item(1, "Archived")] });
+  await settle();
+  await app.select("workspace", "1"); await app.select("configuration", "3");
+  const table = app.nodes.versions;
+  const row = (id) => table.children.find((entry) => entry.children[0].children[0].textContent.endsWith("ID " + id));
+  const linkOf = (id) => row(id).children[0].children.find((child) => child.tag === "a");
+  const entries = (id) => [...new URL(linkOf(id).href, "http://localhost").searchParams.entries()];
+  assert.equal(table.children.length, 3);
+  for (const entry of table.children) assert.equal(entry.children.length, 5);
+  assert.deepEqual(entries(5), [
+    ["workspaceId", "1"], ["configurationId", "3"], ["versionId", "5"], ["createdAt", createdAt],
+  ]);
+  assert.equal(linkOf(5).textContent, "Open in Studio");
+  const publishedHref = new URL(linkOf(2).href, "http://localhost").href;
+  const archivedHref = new URL(linkOf(1).href, "http://localhost").href;
+  assert.deepEqual(entries(2), [
+    ["sourcePreview", "1"], ["workspaceId", "1"], ["configurationId", "3"], ["versionId", "2"], ["createdAt", createdAt],
+  ]);
+  assert.deepEqual(entries(1), [
+    ["sourcePreview", "1"], ["workspaceId", "1"], ["configurationId", "3"], ["versionId", "1"], ["createdAt", createdAt],
+  ]);
+  assert.doesNotMatch(app.text(), /CANARY|canary\.example|authorization|certificateRef|handlerRef|metadata|source-preview/);
+  assert.doesNotMatch(publishedHref + archivedHref, /CANARY|canary|authorization|certificateRef|handlerRef|metadata/);
+  const count = app.requests.length;
+  for (const id of [5, 2, 1]) {
+    const link = linkOf(id);
+    const href = link.href;
+    assert.equal(link.listeners.click, undefined);
+    await link.click();
+    assert.equal(link.href, href);
+  }
+  assert.equal(app.requests.length, count);
+  assert.ok(app.requests.every((request) => request.options.method === "GET" && request.options.body === undefined &&
+    (request.url === "/health" || request.url.startsWith("/api/"))));
+  await app.select("version-filter", "Published");
+  assert.equal(table.children.length, 1);
+  assert.equal(row(2).children.length, 5);
+  assert.equal(linkOf(2).textContent, "Source preview");
+  assert.equal(new URL(linkOf(2).href, "http://localhost").href, publishedHref);
+  await app.nodes["control-language"].fire("click");
+  assert.equal(linkOf(2).textContent, dictionaryCopy("Source preview"));
+  assert.equal(new URL(linkOf(2).href, "http://localhost").href, publishedHref);
+  await app.select("version-filter", "Archived");
+  assert.equal(table.children.length, 1);
+  assert.equal(linkOf(1).textContent, dictionaryCopy("Source preview"));
+  assert.equal(new URL(linkOf(1).href, "http://localhost").href, archivedHref);
+  await app.select("version-filter", "Draft");
+  assert.equal(table.children.length, 1);
+  assert.equal(linkOf(5).textContent, "Открыть в Studio");
+  assert.deepEqual(entries(5), [
+    ["workspaceId", "1"], ["configurationId", "3"], ["versionId", "5"], ["createdAt", createdAt],
+  ]);
+  assert.equal(app.requests.length, count);
+  assert.ok(app.requests.every((request) => request.options.method === "GET" && request.options.body === undefined));
 });
 
 test("empty nested lists and missing listener/timestamp are honest unavailable states", async () => {
@@ -836,6 +933,93 @@ test("locale updates loaded Dashboard rows, selections and feedback without netw
   assert.equal(row.children[2].textContent, "::1 / 8080");
   assert.equal(requests.length, before);
   assert.equal(storage.get("uwp-control-language"), "ru");
+});
+
+test("version cell shows only a redacted HTTP handler count and keeps five columns", async () => {
+  const versions = `${base}/1/configurations/3/versions`;
+  const createdAt = "2026-01-02T03:04:05.123456789+05:00";
+  const canary = "CANARY-URL CANARY-QUERY CANARY-AUTH CANARY-SECRET";
+  const item = (id, number, state, handlerSummary, extra = {}) => ({
+    id, configurationId: 3, number, state, updatedAt: "2026-04-04T00:00:00Z",
+    listener: { host: "::1", port: 8080 }, ...extra, ...(handlerSummary === undefined ? {} : { handlerSummary }),
+  });
+  const data = [
+    item(22, 10, "Draft", { type: "http-request-reply", count: 1 }, { createdAt, handlers: [{ url: "https://canary.example/secret?q=CANARY-QUERY", authorization: "CANARY-AUTH" }] }),
+    item(23, 16, "Draft", { type: "http-request-reply", count: 16 }, { createdAt }),
+    item(4, 2, "Published", { count: 1, type: "http-request-reply" }),
+    item(5, 20, "Published", { type: "http-request-reply", count: 16 }),
+    item(81, 1, "Archived", { type: "http-request-reply", count: 1 }),
+    item(82, 18, "Archived", { type: "http-request-reply", count: 16 }),
+    item(90, 9, "Published"),
+    item(30, 3, "Published", null, { note: canary }),
+    item(31, 11, "Archived", { type: "http-request-reply-CANARY-URL", count: 1 }),
+    item(32, 6, "Draft", { type: "http-request-reply", count: 0 }),
+    item(33, 7, "Published", { type: "http-request-reply", count: 2, url: "https://canary.example/?q=CANARY-QUERY", authorization: "CANARY-AUTH", secret: "CANARY-SECRET" }),
+    item(34, 8, "Published", { type: "http-request-reply", count: 17 }),
+  ];
+  const app = populated({ [versions]: data });
+  await settle();
+  await app.select("workspace", "1");
+  await app.select("configuration", "3");
+  const table = app.nodes.versions;
+  const row = (number) => table.children.find((entry) => entry.children[0].children[0].textContent.endsWith("ID " + data.find((version) => version.number === number).id));
+  const summary = (entry) => entry.children[0].children.find((child) => child.tag === "div");
+  const linkOf = (entry) => entry.children[0].children.find((child) => child.tag === "a");
+  assert.equal(table.children.length, data.length);
+  for (const entry of table.children) {
+    assert.equal(entry.children.length, 5);
+    assert.equal(entry.children[1].className, "version-state");
+    assert.equal(entry.children[1].children.length, 1);
+    assert.equal(entry.children[1].children[0].tag, "span");
+    assert.equal(entry.children[1].children[0].className, "badge");
+  }
+  for (const [number, count] of [[10, 1], [16, 16], [2, 1], [20, 16], [1, 1], [18, 16]]) {
+    assert.equal(summary(row(number)).textContent, `HTTP message handlers: ${count}`);
+  }
+  assert.equal(summary(row(9)), undefined);
+  assert.equal(row(9).children[0].children.length, 1);
+  assert.doesNotMatch(row(9).children[0].textContent, /HTTP message|unavailable|недоступн/i);
+  for (const number of [3, 11, 6, 7, 8]) {
+    assert.equal(summary(row(number)).textContent, "HTTP message handler summary is unavailable.");
+  }
+  const draftRow = row(10);
+  const kids = draftRow.children[0].children;
+  assert.ok(kids.findIndex((child) => child.tag === "a") < kids.findIndex((child) => child.tag === "div"));
+  const url = new URL(linkOf(draftRow).href, "http://localhost");
+  assert.equal(url.pathname, "/");
+  assert.deepEqual(Object.fromEntries(url.searchParams), {
+    workspaceId: "1", configurationId: "3", versionId: "22", createdAt,
+  });
+  assert.equal(linkOf(row(16)).textContent, "Open in Studio");
+  assert.doesNotMatch(app.text(), /CANARY|canary\.example|authorization|http-request-reply/);
+  const requests = app.requests.length;
+  await app.select("version-filter", "Draft");
+  assert.deepEqual(table.children.map((entry) => entry.children[0].children[0].textContent.split(" ")[0]), ["v16", "v10", "v6"]);
+  assert.equal(summary(row(16)).textContent, "HTTP message handlers: 16");
+  assert.equal(summary(row(10)).textContent, "HTTP message handlers: 1");
+  assert.equal(summary(row(6)).textContent, "HTTP message handler summary is unavailable.");
+  assert.equal(linkOf(row(10)).textContent, "Open in Studio");
+  assert.equal(table.children.every((entry) => entry.children.length === 5), true);
+  await app.select("version-filter", "Published");
+  assert.equal(summary(row(20)).textContent, "HTTP message handlers: 16");
+  assert.equal(summary(row(9)), undefined);
+  await app.select("version-filter", "Archived");
+  assert.equal(summary(row(18)).textContent, "HTTP message handlers: 16");
+  assert.equal(summary(row(1)).textContent, "HTTP message handlers: 1");
+  assert.equal(summary(row(11)).textContent, "HTTP message handler summary is unavailable.");
+  await app.nodes["control-language"].fire("click");
+  await app.select("version-filter", "all");
+  assert.equal(summary(row(10)).textContent, "HTTP-обработчики сообщений: 1");
+  assert.equal(summary(row(20)).textContent, "HTTP-обработчики сообщений: 16");
+  assert.equal(summary(row(1)).textContent, "HTTP-обработчики сообщений: 1");
+  assert.equal(summary(row(3)).textContent, "Сводка HTTP-обработчиков сообщений недоступна.");
+  assert.equal(summary(row(9)), undefined);
+  assert.equal(linkOf(row(10)).textContent, "Открыть в Studio");
+  assert.equal(new URL(linkOf(row(16)).href, "http://localhost").href, new URL(`/?workspaceId=1&configurationId=3&versionId=23&createdAt=${encodeURIComponent(createdAt)}`, "http://localhost").href);
+  assert.equal(table.children[0].children.length, 5);
+  assert.doesNotMatch(app.text(), /CANARY|canary\.example|authorization|http-request-reply/);
+  assert.equal(app.requests.length, requests);
+  assert.ok(app.requests.every((request) => request.options.method === "GET"));
 });
 
 test("restoring a Dashboard from the back-forward cache applies the newest preference in place", async () => {

@@ -24,8 +24,18 @@ func (Builder) Build(input runtimeconfigload.DetachedLoadResult) (Snapshot, []Di
 
 	schemaSupported := input.SchemaIdentity() == supportedSchemaIdentity &&
 		input.SchemaVersion() == supportedSchemaVersion
+	var handlers *handlerSnapshot
 	if schemaSupported {
 		validateConfiguration(version, collector)
+		if len(version.Handlers) != 0 {
+			definitions, routing, err := configurationversion.NormalizeMessageHandlers(version.Handlers, version.Routing)
+			if err != nil {
+				collector.add("invalid_message_handlers", "handlers", "Handler declarations and Routing are inconsistent")
+			} else {
+				handlers = &handlerSnapshot{definitions: definitions}
+				version.Routing = routing
+			}
+		}
 	}
 
 	diagnostics := collector.diagnostics()
@@ -44,9 +54,10 @@ func (Builder) Build(input runtimeconfigload.DetachedLoadResult) (Snapshot, []Di
 			RuntimeInstanceID:          input.RuntimeInstanceID(),
 			LaunchAttemptID:            input.LaunchAttemptID(),
 		},
-		listener:       buildListener(version.Listener),
-		authentication: buildAuthentication(version.Authentication),
-		routing:        buildRouting(version.Routing),
+		listener:        buildListener(version.Listener),
+		authentication:  buildAuthentication(version.Authentication),
+		routing:         buildRouting(version.Routing),
+		messageHandlers: handlers,
 	}, nil
 }
 

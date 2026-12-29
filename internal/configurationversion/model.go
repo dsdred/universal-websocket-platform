@@ -154,6 +154,7 @@ type ConfigurationVersion struct {
 	Listener        ListenerSettings       `json:"listener"`
 	Authentication  AuthenticationSettings `json:"authentication"`
 	Routing         *RoutingSettings       `json:"routing,omitempty"`
+	Handlers        []HandlerDefinition    `json:"-"`
 	CreatedAt       time.Time              `json:"createdAt"`
 	UpdatedAt       time.Time              `json:"updatedAt"`
 }

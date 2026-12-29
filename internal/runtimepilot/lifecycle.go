@@ -264,6 +264,8 @@ func failureReason(err error) string {
 		return "tls_unavailable"
 	case errors.Is(err, router.ErrUnresolvedHandlerRef):
 		return "handler_unresolved"
+	case errors.Is(err, errOutboundPolicy):
+		return "policy_rejected"
 	case errors.Is(err, configurationloader.ErrVersionNotPublished), errors.Is(err, configurationloader.ErrSourceNotFound):
 		return "version_unavailable"
 	case errors.As(err, &build):

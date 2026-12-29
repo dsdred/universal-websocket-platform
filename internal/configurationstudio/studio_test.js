@@ -19,11 +19,25 @@ class Element {
   removeAttribute(name) { delete this.attributes[name]; }
   focus() { this.focused = true; }
   getClientRects() { return this.hidden ? [] : [{}]; }
-  append(node) { this.children.push(node); }
+  append(...nodes) { this.children.push(...nodes); }
   replaceChildren(...nodes) { this.children = nodes; this.value = ""; }
+  appendChild(node) { this.children.push(node); return node; }
+  removeChild(node) {
+    const index = this.children.indexOf(node);
+    if (index < 0) throw new Error("not a child");
+    this.children.splice(index, 1);
+    return node;
+  }
+  get firstChild() { return this.children[0] || null; }
+  removeEventListener(event, callback) {
+    const list = this.listeners[event];
+    if (!list) return;
+    const index = list.indexOf(callback);
+    if (index >= 0) list.splice(index, 1);
+  }
   fire(event, details = {}) {
     let result;
-    for (const callback of this.listeners[event]) result = callback({ currentTarget: this, preventDefault() { this.defaultPrevented = true; }, ...details });
+    for (const callback of this.listeners[event] || []) result = callback({ currentTarget: this, preventDefault() { this.defaultPrevented = true; }, ...details });
     return result;
   }
 }
@@ -34,7 +48,15 @@ function start(route, storage = new Map(), origin = "http://localhost") {
   const ids = ["studio-confirmation", "confirmation-cancel", "confirmation-accept", "confirmation-title", "confirmation-message", "confirmation-warning", "navigation-toggle", "control-language", "control-language-code", "configuration-form", "creation-mode", "existing-workspace", "existing-configuration", "submit-button", "flow-status", "result", "result-heading", "result-url-warning", "result-state", "result-version", "result-url", "reload-lists", "workspace-name", "configuration-name", "listener-host", "listener-host-error", "listener-port", "listener-port-error", "list-status", "existing-resources", "configuration-choice", "workspace-fields", "configuration-fields", "listener-fields", "result-url-row", "start-another", "existing-draft", "draft-fields", "draft-status", "reload-draft", "publish-draft", "draft-section", "timeout-fields", "create-draft-only", "tls-fields", "api-key-fields", "certificate-ref", "private-key-ref", "api-key-ref", "timeout-handshake", "timeout-read", "timeout-write", "timeout-idle"];
   ids.push(...timeoutIDs.map((id) => `${id}-error`));
   ids.push("open-created-draft", "check-saved-version", "workspace-name-error", "configuration-name-error", "retry-configurations");
+  ids.push("draft-section-save-note", "message-handlers-fields", "message-handlers-heading",
+    "message-handlers-status", "message-handlers-details", "message-handler-add-slot");
+  ids.push("studio-editor-panel", "source-preview-panel", "source-preview-status", "source-preview-details", "source-preview-copy");
   const nodes = Object.fromEntries(ids.map((id) => [id, Object.assign(new Element(), { id })]));
+  nodes["source-preview-panel"].hidden = true;
+  nodes["source-preview-copy"].disabled = true;
+  nodes["studio-editor-panel"].inert = false;
+  nodes["message-handlers-heading"].textContent = "HTTP message handlers";
+  nodes["message-handlers-heading"].setAttribute("data-i18n", "");
   nodes["retry-configurations"].textContent = "Retry Configurations";
   nodes["retry-configurations"].setAttribute("data-i18n", "");
   nodes["open-created-draft"].textContent = "Open created Draft";
@@ -47,6 +69,7 @@ function start(route, storage = new Map(), origin = "http://localhost") {
   const requests = [], timers = new Map(), confirms = [], windowEvents = {}; let timerID = 0;
   const decisions = [], documentEvents = {}, navigationAttempts = [];
   const navigation = { fail: false };
+  let resumeOperator = null;
   const confirmation = nodes["studio-confirmation"];
   confirmation.open = false;
   nodes["navigation-toggle"].hidden = true;
@@ -64,6 +87,8 @@ function start(route, storage = new Map(), origin = "http://localhost") {
   const replaceHistory = [];
   const environment = vm.createContext({
     URL,
+    encodeURIComponent,
+    ...(location.searchParams.has("sourcePreview") ? { UWPOperator: { onResume(callback) { resumeOperator = callback; }, send(url, options) { return environment.fetch(url, options); } } } : {}),
     window: {
       history: { state: null, replaceState(_state, _title, url) {
         location.href = url.href;
@@ -79,7 +104,7 @@ function start(route, storage = new Map(), origin = "http://localhost") {
       documentElement: {},
       addEventListener: (event, callback) => { documentEvents[event] = callback; },
       getElementById: (id) => nodes[id],
-      createElement: () => new Element(),
+      createElement: (tagName) => Object.assign(new Element(), { tagName }),
       querySelectorAll(selector) {
         const visit = (node) => [node, ...node.children.flatMap(visit)];
         return Object.values(nodes).flatMap(visit).filter((node) => Object.hasOwn(node.attributes, selector.slice(1, -1)));
@@ -89,14 +114,26 @@ function start(route, storage = new Map(), origin = "http://localhost") {
     AbortController,
     setTimeout: (callback) => { const id = ++timerID; timers.set(id, callback); return id; },
     clearTimeout: (id) => timers.delete(id),
-    fetch: async (url, options) => { requests.push({ url, options }); return route(url, options); },
+    fetch: async (url, options) => {
+      requests.push({ url, options });
+      const response = route(url, options);
+      const versionList = typeof url === "string" && url.split("?")[0].endsWith("/versions");
+      if (!versionList && !String(url).endsWith("/message-handlers")) return response;
+      const parsedResponse = await response;
+      return { ...parsedResponse, json: async () => parseHandlerJSON(JSON.stringify(await parsedResponse.json())) };
+    },
   });
+  const parseHandlerJSON = vm.runInContext("JSON.parse", environment);
   vm.runInContext(languageScript, environment, { filename: "control-language.js" });
   vm.runInContext(fs.readFileSync(path.join(__dirname, "assets/configuration-name.js"), "utf8"), environment);
+  vm.runInContext(fs.readFileSync(path.join(__dirname, "assets/message-handlers-editor.js"), "utf8"), environment,
+    { filename: "message-handlers-editor.js" });
+  vm.runInContext(fs.readFileSync(path.join(__dirname, "assets/source-preview.js"), "utf8"), environment,
+    { filename: "source-preview.js" });
   vm.runInContext(script, environment, { filename: "studio.js" });
   return {
     nodes, requests, document: environment.document, timers, confirms, decisions, windowEvents, navigation, navigationAttempts,
-    location, replaceHistory,
+    location, replaceHistory, resume: () => resumeOperator && resumeOperator(),
     follow(href, options = {}) {
       const link = new Element();
       Object.assign(link, { href, target: "", closest: () => link, hasAttribute: () => false }, options.link);
@@ -191,6 +228,1254 @@ function linkedRoutes(url, { method, body }) {
 }
 const checkLinkedReads = (app, expected = [base, dashboardWorkspace, dashboardVersions]) =>
   assert.deepEqual(app.requests.map(({ url, options }) => [url, options.method]), expected.map((url) => [url, "GET"]));
+
+const draftHandlerURL = (id) => `${dashboardVersions}/${id}/message-handlers`;
+const handlerEndpoint = "https://example.test:443/hooks";
+const handlerQueryValue = '<img src=x onerror="alert(1)">';
+function draftHandlerPayload(id) {
+  return { handlers: [{ id, type: "http-request-reply", httpRequestReply: {
+    url: handlerEndpoint, method: "GET", query: [{ name: "tag", value: handlerQueryValue }],
+    accept: "application/json", timeoutMs: 1200,
+    auth: { mode: "basic", secretRef: "deployment/http-ref" },
+  } }], routing: { routes: [{ id: "route", enabled: true, priority: 1,
+    matchers: [{ type: "message-type", value: "text" }], handlerRef: id }], defaultHandlerRef: id } };
+}
+function displayedHandlerValues(app) {
+  const visit = (node) => [node, ...node.children.flatMap(visit)];
+  return visit(app.nodes["message-handlers-details"]).filter((node) => node.tagName === "dd").map((node) => node.textContent);
+}
+function handlerInputs(app) {
+  const visit = (node) => [node, ...node.children.flatMap(visit)];
+  return visit(app.nodes["message-handlers-details"]).filter((node) =>
+    (node.tagName === "input" || node.tagName === "select") && !Object.hasOwn(node.attributes, "data-binding-select") &&
+    !Object.hasOwn(node.attributes, "data-handler-add") && !Object.hasOwn(node.attributes, "data-query-add") &&
+    !Object.hasOwn(node.attributes, "data-handler-method"));
+}
+function handlerNodes(app, attribute) {
+  const visit = (node) => [node, ...node.children.flatMap(visit)];
+  return [...visit(app.nodes["message-handlers-details"]), ...visit(app.nodes["message-handler-add-slot"])].filter((node) => Object.hasOwn(node.attributes, attribute));
+}
+function handlerAddControls(app) {
+  return Object.fromEntries(handlerNodes(app, "data-handler-add").map((node) => [node.attributes["data-handler-add"], node]));
+}
+function addHandler(app, id, endpoint, method = "GET") {
+  const controls = handlerAddControls(app);
+  controls.id.value = id;
+  controls.url.value = endpoint;
+  controls.method.value = method;
+  controls.add.fire("click");
+  return controls;
+}
+function bindingSelects(app) {
+  const visit = (node) => [node, ...node.children.flatMap(visit)];
+  return visit(app.nodes["message-handlers-details"]).filter((node) => Object.hasOwn(node.attributes, "data-binding-select"));
+}
+function chooseRoute(app, id, value) {
+  const select = bindingSelects(app).find((node) => node.attributes["data-route-id"] === id);
+  select.value = value;
+  select.fire("change");
+  return select;
+}
+function chooseDefault(app, value) {
+  const select = bindingSelects(app).find((node) => node.attributes["data-binding-select"] === "default");
+  select.value = value;
+  select.fire("change");
+  return select;
+}
+
+test("HTTP handler section reads the exact Draft once and renders localized text without saving", async () => {
+  const app = start((url, options) => url === draftHandlerURL(7) ? reply(draftHandlerPayload("handler-seven")) :
+    linkedRoutes(url, options), new Map(), dashboardHref);
+  await settle();
+  checkLinkedReads(app);
+  assert.equal(app.nodes["message-handlers-fields"].hidden, true);
+
+  await app.select("draft-section", "message-handlers");
+  await settle();
+  checkLinkedReads(app, [base, dashboardWorkspace, dashboardVersions, draftHandlerURL(7)]);
+  assert.equal(app.requests.at(-1).options.body, undefined);
+  assert.equal(app.nodes["message-handlers-fields"].hidden, false);
+  assert.equal(app.nodes["message-handlers-heading"].textContent, "HTTP message handlers");
+  assert.equal(app.nodes["message-handlers-status"].textContent, "HTTP message handlers loaded.");
+  assert.equal(app.nodes["submit-button"].disabled, true);
+  assert.equal(app.nodes["submit-button"].textContent, "Save HTTP message handlers");
+  const visit = (node) => [node, ...node.children.flatMap(visit)];
+  assert.ok(visit(app.nodes["message-handlers-details"]).every((node) => !("innerHTML" in node) && !("href" in node.attributes)));
+  assert.deepEqual(displayedHandlerValues(app), ["handler-seven", "http-request-reply", "1"]);
+  assert.equal(handlerMethodSelect(app, "handler-seven").value, "GET");
+  assert.equal(bindingSelects(app).find((node) => node.attributes["data-binding-select"] === "default").value, "handler-seven");
+  assert.equal(app.nodes["message-handler-add-slot"].children.length, 1);
+  assert.equal(app.nodes["message-handler-add-slot"].children[0].attributes["data-handler-add"], "add");
+  assert.equal(app.nodes["message-handler-add-slot"].hidden, false);
+  const inputs = handlerInputs(app);
+  assert.deepEqual(inputs.map((node) => node.value), [handlerEndpoint, "1200", "application/json", "basic", "deployment/http-ref", "tag", handlerQueryValue]);
+  const rows = visit(app.nodes["message-handlers-details"]);
+  assert.equal(rows.find((node) => node.tagName === "dt").textContent, "HTTP handler ID");
+  app.nodes["control-language"].fire("click");
+  assert.equal(app.nodes["message-handlers-heading"].textContent, "HTTP-обработчики сообщений");
+  assert.equal(app.nodes["message-handlers-status"].textContent, "HTTP-обработчики сообщений загружены.");
+  assert.equal(rows.find((node) => node.tagName === "dt").textContent, "ID HTTP-обработчика");
+  assert.deepEqual(inputs.map((node) => node.value), [handlerEndpoint, "1200", "application/json", "basic", "deployment/http-ref", "tag", handlerQueryValue]);
+  app.nodes["control-language"].fire("click");
+
+  app.nodes["listener-host"].value = "other.test";
+  app.nodes["listener-host"].fire("input");
+  assert.equal(app.nodes["submit-button"].disabled, true);
+  assert.equal(app.nodes["publish-draft"].disabled, false);
+  await app.submit();
+  checkLinkedReads(app, [base, dashboardWorkspace, dashboardVersions, draftHandlerURL(7)]);
+  assert.equal(app.location.href, dashboardHref);
+  assert.deepEqual(app.replaceHistory, []);
+});
+
+test("leaving the HTTP handler section or Draft aborts its read and ignores late replies", async () => {
+  const sectionRead = deferred(), draftRead = deferred();
+  let reads = 0;
+  const app = start((url, options) => {
+    if (url === draftHandlerURL(7)) return reads++ === 0 ? sectionRead.promise : draftRead.promise;
+    if (url === draftHandlerURL(6)) return reply(draftHandlerPayload("handler-six"));
+    return linkedRoutes(url, options);
+  }, new Map(), dashboardHref);
+  await settle();
+  await app.select("draft-section", "message-handlers");
+  const sectionSignal = app.requests.at(-1).options.signal;
+  await app.select("draft-section", "timeouts");
+  assert.equal(sectionSignal.aborted, true);
+  assert.equal(app.nodes["message-handlers-fields"].hidden, true);
+  sectionRead.resolve(reply(draftHandlerPayload("late-handler")));
+  await settle();
+  assert.deepEqual(displayedHandlerValues(app), []);
+  assert.equal(app.nodes["message-handlers-status"].textContent, "");
+
+  await app.select("draft-section", "message-handlers");
+  const draftSignal = app.requests.at(-1).options.signal;
+  const changing = app.select("existing-draft", "6");
+  assert.equal(draftSignal.aborted, true);
+  assert.deepEqual(displayedHandlerValues(app), []);
+  await changing;
+  await settle();
+  assert.equal(displayedHandlerValues(app)[0], "handler-six");
+  draftRead.resolve(reply({ error: { message: "private error detail" } }, 401));
+  await settle();
+  assert.equal(displayedHandlerValues(app)[0], "handler-six");
+  assert.equal(app.nodes["message-handlers-status"].textContent, "HTTP message handlers loaded.");
+  checkLinkedReads(app, [base, dashboardWorkspace, dashboardVersions, draftHandlerURL(7),
+    draftHandlerURL(7), dashboardVersions, draftHandlerURL(6)]);
+});
+
+test("reloading the Draft clears HTTP handler values and localizes generic failures and empty results", async () => {
+  const denied = deferred();
+  let reads = 0;
+  const app = start((url, options) => {
+    if (url !== draftHandlerURL(7)) return linkedRoutes(url, options);
+    if (++reads === 1) return reply(draftHandlerPayload("handler-seven"));
+    if (reads === 2) return denied.promise;
+    return reply({ handlers: [], routing: null });
+  }, new Map(), dashboardHref);
+  await settle();
+  await app.select("draft-section", "message-handlers");
+  await settle();
+  assert.equal(displayedHandlerValues(app)[0], "handler-seven");
+  const reload = app.nodes["reload-draft"].fire("click");
+  assert.deepEqual(displayedHandlerValues(app), []);
+  await reload;
+  const status = app.nodes["message-handlers-status"];
+  assert.equal(status.textContent, "Loading HTTP message handlers…");
+  denied.resolve(reply({ error: { message: "private error detail" } }, 401));
+  await settle();
+  assert.equal(status.textContent, "Could not load HTTP message handlers. Reload Draft to retry.");
+  assert.deepEqual(displayedHandlerValues(app), []);
+  app.nodes["control-language"].fire("click");
+  assert.equal(status.textContent, "Не удалось загрузить HTTP-обработчики сообщений. Перезагрузите черновик, чтобы повторить попытку.");
+  await app.nodes["reload-draft"].fire("click");
+  await settle();
+  assert.equal(status.textContent, "HTTP-обработчики сообщений не настроены.");
+  assert.deepEqual(displayedHandlerValues(app), []);
+  checkLinkedReads(app, [base, dashboardWorkspace, dashboardVersions, draftHandlerURL(7),
+    dashboardVersions, draftHandlerURL(7), dashboardVersions, draftHandlerURL(7)]);
+});
+
+function handlerPuts(app) {
+  return app.requests.filter(({ url, options }) => options.method === "PUT" && url.endsWith("/message-handlers"));
+}
+function editHandlerURL(app, value = "https://edited.test/hook") {
+  const input = handlerInputs(app)[0];
+  input.value = value;
+  input.fire("input");
+  return input;
+}
+
+test("editing an existing HTTP handler sends one full pair and keeps query values out of URLs and storage", async () => {
+  const storage = new Map();
+  const other = { id: "handler-other", type: "http-request-reply", httpRequestReply: {
+    url: "https://other.test/hook", method: "POST", contentType: "text/plain; charset=utf-8",
+    accept: "application/octet-stream", timeoutMs: 400, auth: { mode: "none" } } };
+  const payload = draftHandlerPayload("handler-seven");
+  payload.handlers.push(other);
+  payload.routing.routes.push({ id: "other-route", enabled: true, priority: 2,
+    matchers: [{ type: "message-type", value: "image" }], handlerRef: "handler-other" });
+  payload.routing.routes.push({ id: "off", enabled: false, priority: 3, matchers: [], handlerRef: "missing" });
+  let savedBody;
+  const app = start((url, options) => {
+    if (url === draftHandlerURL(7) && options.method === "GET") return reply(payload);
+    if (url === draftHandlerURL(7) && options.method === "PUT") {
+      savedBody = JSON.parse(options.body);
+      const canonical = JSON.parse(options.body);
+      canonical.handlers[0].httpRequestReply.url = "https://edited.test/hook";
+      return reply(canonical);
+    }
+    return linkedRoutes(url, options);
+  }, storage, dashboardHref);
+  await settle();
+  await app.select("draft-section", "message-handlers");
+  await settle();
+  assert.equal(handlerPuts(app).length, 0);
+  assert.equal(app.nodes["submit-button"].disabled, true);
+  const input = editHandlerURL(app);
+  assert.equal(app.nodes["submit-button"].disabled, false);
+  assert.equal(app.nodes["publish-draft"].disabled, true);
+  await app.submit();
+  assert.equal(handlerPuts(app).length, 1);
+  assert.equal(savedBody.handlers[1].httpRequestReply.url, "https://other.test/hook");
+  assert.equal(savedBody.handlers[1].httpRequestReply.method, "POST");
+  assert.equal(savedBody.handlers[0].httpRequestReply.method, "GET");
+  assert.equal(savedBody.handlers[0].id, "handler-seven");
+  assert.equal(savedBody.handlers[0].httpRequestReply.query[0].value, handlerQueryValue);
+  assert.equal(savedBody.handlers[0].httpRequestReply.auth.secretRef, "deployment/http-ref");
+  assert.equal(savedBody.routing.routes[2].enabled, false);
+  assert.equal(savedBody.routing.routes[2].handlerRef, "missing");
+  assert.deepEqual(savedBody.handlers[1], other);
+  assert.deepEqual(savedBody.routing, payload.routing);
+  const untouchedEdited = JSON.parse(JSON.stringify(payload.handlers[0]));
+  untouchedEdited.httpRequestReply.url = "https://edited.test/hook";
+  assert.deepEqual(savedBody.handlers[0], untouchedEdited);
+  assert.equal(input.value, "https://edited.test/hook");
+  assert.equal(app.nodes["submit-button"].disabled, true);
+  assert.equal(app.nodes["publish-draft"].disabled, true);
+  assert.match(app.nodes["draft-status"].textContent, /Reload Draft/);
+  assert.ok(app.requests.every(({ url }) => !url.includes(handlerQueryValue) && !url.includes("deployment/http-ref")));
+  assert.ok(!JSON.stringify([...storage.entries()]).includes(handlerQueryValue));
+  assert.ok(!JSON.stringify([...storage.entries()]).includes("deployment/http-ref"));
+  assert.ok(!app.requests.some(({ url, options }) => options.method !== "GET" && !url.endsWith("/message-handlers")));
+});
+
+test("editing the URL of an HTTP handler keeps explicit auth none and untouched fields", async () => {
+  const storage = new Map();
+  const payload = draftHandlerPayload("handler-none");
+  payload.handlers[0].httpRequestReply.auth = { mode: "none" };
+  let savedBody;
+  const app = start((url, options) => {
+    if (url === draftHandlerURL(7) && options.method === "GET") return reply(payload);
+    if (url === draftHandlerURL(7) && options.method === "PUT") {
+      savedBody = JSON.parse(options.body);
+      return reply(JSON.parse(options.body));
+    }
+    return linkedRoutes(url, options);
+  }, storage, dashboardHref);
+  await settle();
+  await app.select("draft-section", "message-handlers");
+  await settle();
+  editHandlerURL(app, "https://edited.test/hook");
+  await app.submit();
+  assert.equal(handlerPuts(app).length, 1);
+  const expected = JSON.parse(JSON.stringify(payload.handlers[0]));
+  expected.httpRequestReply.url = "https://edited.test/hook";
+  assert.deepEqual(savedBody.handlers[0], expected);
+  assert.deepEqual(savedBody.handlers[0].httpRequestReply.auth, { mode: "none" });
+  assert.deepEqual(savedBody.routing, payload.routing);
+  assert.equal(savedBody.handlers[0].httpRequestReply.method, "GET");
+  assert.equal(savedBody.handlers[0].httpRequestReply.accept, "application/json");
+  assert.equal(savedBody.handlers[0].httpRequestReply.timeoutMs, 1200);
+  assert.deepEqual(savedBody.handlers[0].httpRequestReply.query, [{ name: "tag", value: handlerQueryValue }]);
+});
+
+test("invalid HTTP handler edits do not PUT and explicit failures keep the draft input", async () => {
+  let puts = 0;
+  const app = start((url, options) => {
+    if (url === draftHandlerURL(7) && options.method === "PUT") {
+      puts += 1;
+      return reply({ error: { message: "raw private validation" } }, 400);
+    }
+    if (url === draftHandlerURL(7)) return reply(draftHandlerPayload("handler-seven"));
+    return linkedRoutes(url, options);
+  }, new Map(), dashboardHref);
+  await settle();
+  await app.select("draft-section", "message-handlers");
+  await settle();
+  editHandlerURL(app, "http://insecure.test/hook");
+  await app.submit();
+  assert.equal(puts, 0);
+  assert.equal(handlerInputs(app)[0].value, "http://insecure.test/hook");
+  editHandlerURL(app, "https://edited.test/hook");
+  await app.submit();
+  assert.equal(puts, 1);
+  assert.equal(handlerInputs(app)[0].value, "https://edited.test/hook");
+  assert.equal(app.nodes["flow-status"].textContent.includes("raw private"), false);
+  assert.match(app.nodes["draft-status"].textContent, /retained/);
+  await app.submit();
+  assert.equal(puts, 2);
+});
+
+test("unknown HTTP handler save is not retried until reload and late success does not replace a new target", async () => {
+  const pending = deferred();
+  let puts = 0;
+  const app = start((url, options) => {
+    if (url === draftHandlerURL(7) && options.method === "PUT") {
+      puts += 1;
+      return pending.promise;
+    }
+    if (url === draftHandlerURL(7)) return reply(draftHandlerPayload("handler-seven"));
+    if (url === draftHandlerURL(6)) return reply(draftHandlerPayload("handler-six"));
+    return linkedRoutes(url, options);
+  }, new Map(), dashboardHref);
+  await settle();
+  await app.select("draft-section", "message-handlers");
+  await settle();
+  editHandlerURL(app);
+  const saving = app.submit();
+  assert.equal(handlerInputs(app)[0].disabled, true);
+  assert.equal(app.nodes["submit-button"].disabled, true);
+  await app.submit();
+  pending.resolve(reply({ error: { message: "raw upstream secret" } }, 500));
+  await saving;
+  assert.equal(puts, 1);
+  assert.equal(handlerInputs(app)[0].value, "https://edited.test/hook");
+  assert.equal(app.nodes["flow-status"].textContent.includes("raw upstream"), false);
+  assert.match(app.nodes["draft-status"].textContent, /outcome unknown/);
+  await app.submit();
+  assert.equal(puts, 1);
+  app.decisions.push(false);
+  await app.nodes["reload-draft"].fire("click");
+  assert.equal(handlerInputs(app)[0].value, "https://edited.test/hook");
+  await app.nodes["reload-draft"].fire("click");
+  await settle();
+  assert.equal(handlerInputs(app)[0].value, handlerEndpoint);
+  assert.equal(puts, 1);
+});
+
+test("canceled handler navigation and language switch keep the edited pair without saving", async () => {
+  const app = start((url, options) => url === draftHandlerURL(7) ? reply(draftHandlerPayload("handler-seven")) :
+    linkedRoutes(url, options), new Map(), dashboardHref);
+  await settle();
+  await app.select("draft-section", "message-handlers");
+  await settle();
+  editHandlerURL(app);
+  app.decisions.push(false);
+  await app.select("draft-section", "listener");
+  assert.equal(app.nodes["draft-section"].value, "message-handlers");
+  assert.equal(handlerInputs(app)[0].value, "https://edited.test/hook");
+  app.nodes["control-language"].fire("click");
+  assert.equal(handlerInputs(app)[0].value, "https://edited.test/hook");
+  assert.equal(app.nodes["message-handlers-heading"].textContent, "HTTP-обработчики сообщений");
+  assert.equal(handlerPuts(app).length, 0);
+  const event = { preventDefault() { this.prevented = true; } };
+  app.windowEvents.beforeunload(event);
+  assert.equal(event.prevented, true);
+});
+
+test("malformed HTTP handler endpoint or auth never renders protected values", async () => {
+  for (const corrupt of [
+    pair => { pair.handlers[0].httpRequestReply.url += "?private=hidden"; },
+    pair => { pair.handlers[0].httpRequestReply.auth.mode = "bearer"; },
+  ]) {
+    const pair = draftHandlerPayload("handler-invalid");
+    corrupt(pair);
+    const app = start((url, options) => url === draftHandlerURL(7) ? reply(pair) :
+      linkedRoutes(url, options), new Map(), dashboardHref);
+    await settle();
+    await app.select("draft-section", "message-handlers");
+    await settle();
+    assert.deepEqual(displayedHandlerValues(app), []);
+    assert.equal(app.nodes["message-handlers-status"].textContent,
+      "Could not load HTTP message handlers. Reload Draft to retry.");
+  }
+});
+
+test("explicit route and default rebinds send one full pair and canceled navigation stays local", async () => {
+  const payload = draftHandlerPayload("handler-seven");
+  const other = { id: "handler-other", type: "http-request-reply", httpRequestReply: {
+    url: "https://other.test/hook", method: "POST", contentType: "text/plain; charset=utf-8", timeoutMs: 400 } };
+  payload.handlers.push(other);
+  payload.routing.routes.push({ id: "other-route", enabled: true, priority: 4,
+    matchers: [{ type: "message-type", value: "image" }], handlerRef: "handler-other" });
+  payload.routing.routes.push({ id: "off", enabled: false, priority: 9,
+    matchers: [{ type: "message-type", value: "keep" }], handlerRef: "missing" });
+  let savedBody;
+  const app = start((url, options) => {
+    if (url === draftHandlerURL(7) && options.method === "GET") return reply(payload);
+    if (url === draftHandlerURL(7) && options.method === "PUT") {
+      savedBody = JSON.parse(options.body);
+      return reply(JSON.parse(options.body));
+    }
+    return linkedRoutes(url, options);
+  }, new Map(), dashboardHref);
+  await settle();
+  await app.select("draft-section", "message-handlers");
+  await settle();
+  const visit = (node) => [node, ...node.children.flatMap(visit)];
+  const caption = visit(app.nodes["message-handlers-details"]).find((node) => node.textContent === "Enabled route handler");
+  const routeID = visit(app.nodes["message-handlers-details"]).find((node) => node.attributes["data-route-id"] === "route");
+  assert.equal(routeID.textContent, "route");
+  app.nodes["control-language"].fire("click");
+  assert.equal(caption.textContent, "Обработчик включённого маршрута");
+  assert.equal(routeID.textContent, "route");
+  app.nodes["control-language"].fire("click");
+  assert.equal(app.nodes["submit-button"].disabled, true);
+  chooseRoute(app, "route", "handler-seven");
+  chooseDefault(app, "handler-seven");
+  assert.equal(app.nodes["submit-button"].disabled, true);
+  assert.equal(handlerPuts(app).length, 0);
+  chooseRoute(app, "route", "handler-other");
+  chooseRoute(app, "other-route", "handler-seven");
+  chooseDefault(app, "handler-other");
+  assert.equal(app.nodes["submit-button"].disabled, false);
+  assert.equal(bindingSelects(app).some((node) => node.attributes["data-route-id"] === "off"), false);
+  app.navigation.autoConfirm = false;
+  const pending = app.select("draft-section", "listener");
+  assert.equal(bindingSelects(app)[0].disabled, true);
+  app.nodes["confirmation-cancel"].fire("click");
+  await pending;
+  assert.equal(app.nodes["draft-section"].value, "message-handlers");
+  assert.equal(bindingSelects(app).find((node) => node.attributes["data-route-id"] === "route").value, "handler-other");
+  assert.equal(bindingSelects(app).find((node) => node.attributes["data-binding-select"] === "default").value, "handler-other");
+  assert.equal(bindingSelects(app)[0].disabled, false);
+  assert.equal(handlerPuts(app).length, 0);
+  await app.submit();
+  assert.equal(handlerPuts(app).length, 1);
+  assert.deepEqual(savedBody.routing.routes.map((route) => route.id), ["route", "other-route", "off"]);
+  assert.equal(savedBody.routing.routes[0].handlerRef, "handler-other");
+  assert.equal(savedBody.routing.routes[0].priority, 1);
+  assert.deepEqual(savedBody.routing.routes[0].matchers, [{ type: "message-type", value: "text" }]);
+  assert.equal(savedBody.routing.routes[1].handlerRef, "handler-seven");
+  assert.equal(savedBody.routing.routes[1].priority, 4);
+  assert.deepEqual(savedBody.routing.routes[1].matchers, [{ type: "message-type", value: "image" }]);
+  assert.equal(savedBody.routing.routes[2].enabled, false);
+  assert.equal(savedBody.routing.routes[2].priority, 9);
+  assert.equal(savedBody.routing.routes[2].handlerRef, "missing");
+  assert.deepEqual(savedBody.routing.routes[2].matchers, [{ type: "message-type", value: "keep" }]);
+  assert.equal(savedBody.routing.defaultHandlerRef, "handler-other");
+  assert.equal(savedBody.handlers[0].httpRequestReply.url, handlerEndpoint);
+  assert.equal(savedBody.handlers[1].httpRequestReply.url, "https://other.test/hook");
+  assert.equal(savedBody.handlers[0].httpRequestReply.method, "GET");
+  assert.equal(savedBody.handlers[1].httpRequestReply.method, "POST");
+});
+
+test("unbound handlers block HTTP handler PUT and keep the local rebind", async () => {
+  const payload = draftHandlerPayload("handler-seven");
+  payload.handlers.push({ id: "handler-other", type: "http-request-reply", httpRequestReply: {
+    url: "https://other.test/hook", method: "POST", contentType: "text/plain; charset=utf-8", timeoutMs: 400 } });
+  payload.routing.routes.push({ id: "other-route", enabled: true, priority: 2,
+    matchers: [{ type: "message-type", value: "image" }], handlerRef: "handler-other" });
+  payload.routing.routes.push({ id: "off", enabled: false, priority: 3, matchers: [], handlerRef: "missing" });
+  let puts = 0;
+  const app = start((url, options) => {
+    if (url === draftHandlerURL(7) && options.method === "PUT") { puts += 1; return reply(JSON.parse(options.body)); }
+    if (url === draftHandlerURL(7)) return reply(payload);
+    return linkedRoutes(url, options);
+  }, new Map(), dashboardHref);
+  await settle();
+  await app.select("draft-section", "message-handlers");
+  await settle();
+  chooseRoute(app, "route", "legacy");
+  chooseRoute(app, "other-route", "legacy");
+  chooseDefault(app, "legacy");
+  await app.submit();
+  assert.equal(puts, 0);
+  assert.equal(app.nodes["flow-status"].textContent, "Bind every declared HTTP message handler before saving.");
+  assert.equal(bindingSelects(app).find((node) => node.attributes["data-route-id"] === "route").value, "legacy");
+  assert.equal(bindingSelects(app).find((node) => node.attributes["data-binding-select"] === "default").value, "legacy");
+  assert.equal(handlerInputs(app)[0].value, handlerEndpoint);
+  assert.equal(bindingSelects(app).some((node) => node.attributes["data-route-id"] === "off"), false);
+});
+
+test("invalid handler fields block binding and a later rebind keeps the edited fields", async () => {
+  let savedBody;
+  const app = start((url, options) => {
+    if (url === draftHandlerURL(7) && options.method === "PUT") {
+      savedBody = JSON.parse(options.body);
+      return reply(JSON.parse(options.body));
+    }
+    if (url === draftHandlerURL(7)) return reply(draftHandlerPayload("handler-seven"));
+    return linkedRoutes(url, options);
+  }, new Map(), dashboardHref);
+  await settle();
+  await app.select("draft-section", "message-handlers");
+  await settle();
+  editHandlerURL(app, "http://insecure.test/hook");
+  handlerInputs(app)[1].value = "1500";
+  handlerInputs(app)[1].fire("input");
+  chooseRoute(app, "route", "legacy");
+  assert.equal(handlerPuts(app).length, 0);
+  assert.equal(handlerInputs(app)[0].value, "http://insecure.test/hook");
+  assert.equal(handlerInputs(app)[1].value, "1500");
+  assert.equal(bindingSelects(app).find((node) => node.attributes["data-route-id"] === "route").value, "handler-seven");
+  assert.equal(app.nodes["flow-status"].textContent, "Check the HTTP message handler fields.");
+  editHandlerURL(app, "https://edited.test/hook");
+  chooseRoute(app, "route", "legacy");
+  assert.equal(handlerInputs(app)[0].value, "https://edited.test/hook");
+  assert.equal(handlerInputs(app)[1].value, "1500");
+  assert.equal(bindingSelects(app).find((node) => node.attributes["data-route-id"] === "route").value, "legacy");
+  assert.equal(handlerPuts(app).length, 0);
+  await app.submit();
+  assert.equal(handlerPuts(app).length, 1);
+  assert.equal(savedBody.handlers[0].httpRequestReply.url, "https://edited.test/hook");
+  assert.equal(savedBody.handlers[0].httpRequestReply.timeoutMs, 1500);
+  assert.equal(savedBody.handlers[0].httpRequestReply.method, "GET");
+  assert.equal(savedBody.routing.routes[0].handlerRef, "legacy");
+  assert.equal(savedBody.routing.routes[0].priority, 1);
+  assert.deepEqual(savedBody.routing.routes[0].matchers, [{ type: "message-type", value: "text" }]);
+  assert.equal(savedBody.routing.defaultHandlerRef, "handler-seven");
+});
+
+test("old binding controls do not mutate a replacement Draft", async () => {
+  const app = start((url, options) => {
+    if (url === draftHandlerURL(7)) return reply(draftHandlerPayload("handler-seven"));
+    if (url === draftHandlerURL(6)) return reply(draftHandlerPayload("handler-six"));
+    return linkedRoutes(url, options);
+  }, new Map(), dashboardHref);
+  await settle();
+  await app.select("draft-section", "message-handlers");
+  await settle();
+  const stale = bindingSelects(app).find((node) => node.attributes["data-route-id"] === "route");
+  await app.select("existing-draft", "6");
+  await settle();
+  stale.value = "legacy";
+  stale.fire("change");
+  assert.equal(displayedHandlerValues(app)[0], "handler-six");
+  assert.equal(bindingSelects(app).find((node) => node.attributes["data-route-id"] === "route").value, "handler-six");
+  assert.equal(bindingSelects(app).find((node) => node.attributes["data-binding-select"] === "default").value, "handler-six");
+  assert.equal(handlerPuts(app).length, 0);
+  assert.equal(handlerInputs(app)[0].value, handlerEndpoint);
+});
+
+test("null routing selects legacy only after an explicit default choice", async () => {
+  const payload = { handlers: [], routing: null };
+  let savedBody;
+  const app = start((url, options) => {
+    if (url === draftHandlerURL(7) && options.method === "GET") return reply(payload);
+    if (url === draftHandlerURL(7) && options.method === "PUT") {
+      savedBody = JSON.parse(options.body);
+      return reply(JSON.parse(options.body));
+    }
+    return linkedRoutes(url, options);
+  }, new Map(), dashboardHref);
+  await settle();
+  await app.select("draft-section", "message-handlers");
+  await settle();
+  assert.equal(bindingSelects(app).length, 1);
+  assert.equal(bindingSelects(app)[0].value, "");
+  assert.equal(app.nodes["submit-button"].disabled, true);
+  await app.submit();
+  assert.equal(handlerPuts(app).length, 0);
+  chooseDefault(app, "legacy");
+  assert.equal(handlerPuts(app).length, 0);
+  assert.equal(app.nodes["submit-button"].disabled, false);
+  await app.submit();
+  assert.equal(handlerPuts(app).length, 1);
+  assert.deepEqual(savedBody.handlers, []);
+  assert.deepEqual(savedBody.routing, { routes: [], defaultHandlerRef: "legacy" });
+});
+
+test("pairs without declarations keep legacy and unknown refs until edited", async () => {
+  const payload = { handlers: [], routing: { routes: [{ id: "off", enabled: false, priority: 3,
+    matchers: [{ type: "message-type", value: "text" }], handlerRef: "missing" }], defaultHandlerRef: "legacy" } };
+  let puts = 0;
+  const app = start((url, options) => {
+    if (url === draftHandlerURL(7) && options.method === "PUT") { puts += 1; return reply(JSON.parse(options.body)); }
+    if (url === draftHandlerURL(7)) return reply(payload);
+    return linkedRoutes(url, options);
+  }, new Map(), dashboardHref);
+  await settle();
+  await app.select("draft-section", "message-handlers");
+  await settle();
+  assert.equal(bindingSelects(app).length, 1);
+  assert.equal(bindingSelects(app)[0].attributes["data-binding-select"], "default");
+  assert.equal(bindingSelects(app)[0].value, "legacy");
+  assert.equal(app.nodes["submit-button"].disabled, true);
+  await app.submit();
+  assert.equal(puts, 0);
+  assert.equal(app.nodes["message-handlers-status"].textContent, "No HTTP message handlers are configured.");
+});
+
+test("adding the first HTTP handler from an empty Draft waits for an explicit binding and one PUT", async () => {
+  const payload = { handlers: [], routing: null };
+  let savedBody;
+  const app = start((url, options) => {
+    if (url === draftHandlerURL(7) && options.method === "GET") return reply(payload);
+    if (url === draftHandlerURL(7) && options.method === "PUT") {
+      savedBody = JSON.parse(options.body);
+      return reply(JSON.parse(options.body));
+    }
+    return linkedRoutes(url, options);
+  }, new Map(), dashboardHref);
+  await settle();
+  await app.select("draft-section", "message-handlers");
+  await settle();
+  const controls = handlerAddControls(app);
+  assert.equal(controls.add.type, "button");
+  assert.equal(controls.method.value, "GET");
+  assert.equal(controls.url.value, "");
+  assert.equal(handlerInputs(app).length, 0);
+  app.nodes["control-language"].fire("click");
+  assert.equal(controls.add.textContent, "Добавить HTTP-обработчик");
+  app.nodes["control-language"].fire("click");
+  controls.id.value = "handler-new";
+  controls.id.fire("input");
+  assert.equal(app.nodes["submit-button"].disabled, true);
+  addHandler(app, "handler-new", "https://added.test/hook");
+  assert.equal(handlerPuts(app).length, 0);
+  assert.equal(displayedHandlerValues(app)[0], "handler-new");
+  assert.deepEqual(displayedHandlerValues(app).slice(0, 2), ["handler-new", "http-request-reply"]);
+  assert.equal(handlerMethodSelect(app, "handler-new").value, "GET");
+  assert.equal(handlerAddControls(app).url.value, "");
+  assert.deepEqual(handlerInputs(app).map((node) => node.value), ["https://added.test/hook", "3000", "", "none", ""]);
+  handlerInputs(app)[1].value = "20";
+  handlerInputs(app)[1].fire("input");
+  await app.submit();
+  assert.equal(handlerPuts(app).length, 0);
+  assert.equal(app.nodes["flow-status"].textContent, "Check the HTTP message handler fields.");
+  assert.equal(handlerInputs(app)[1].value, "20");
+  handlerInputs(app)[1].value = "1800";
+  handlerInputs(app)[1].fire("input");
+  handlerInputs(app)[2].value = "application/json";
+  handlerInputs(app)[2].fire("change");
+  await app.submit();
+  assert.equal(handlerPuts(app).length, 0);
+  assert.equal(app.nodes["flow-status"].textContent, "Bind every declared HTTP message handler before saving.");
+  assert.equal(app.nodes["publish-draft"].disabled, true);
+  chooseDefault(app, "handler-new");
+  await app.submit();
+  assert.equal(handlerPuts(app).length, 1);
+  assert.deepEqual(savedBody.handlers, [{ id: "handler-new", type: "http-request-reply", httpRequestReply: {
+    url: "https://added.test/hook", method: "GET", timeoutMs: 1800, accept: "application/json" } }]);
+  assert.equal(savedBody.handlers[0].httpRequestReply.auth, undefined);
+  assert.equal(savedBody.handlers[0].httpRequestReply.contentType, undefined);
+  assert.equal(savedBody.handlers[0].httpRequestReply.query, undefined);
+  assert.deepEqual(savedBody.routing, { routes: [], defaultHandlerRef: "handler-new" });
+  assert.ok(app.requests.every(({ url, options }) => options.method === "GET" || options.method === "PUT" && url.endsWith("/message-handlers")));
+});
+
+test("adding and editing a handler preserves existing routes and fields in one PUT", async () => {
+  const payload = draftHandlerPayload("handler-seven");
+  payload.routing.routes.push({ id: "off", enabled: false, priority: 8,
+    matchers: [{ type: "message-type", value: "binary" }], handlerRef: "missing" });
+  const originalHandler = JSON.parse(JSON.stringify(payload.handlers[0]));
+  const originalRoutes = JSON.parse(JSON.stringify(payload.routing.routes));
+  let savedBody;
+  const app = start((url, options) => {
+    if (url === draftHandlerURL(7) && options.method === "GET") return reply(payload);
+    if (url === draftHandlerURL(7) && options.method === "PUT") {
+      savedBody = JSON.parse(options.body);
+      return reply(JSON.parse(options.body));
+    }
+    return linkedRoutes(url, options);
+  }, new Map(), dashboardHref);
+  await settle();
+  await app.select("draft-section", "message-handlers");
+  await settle();
+  addHandler(app, "handler-added", "https://added.test/hook", "POST");
+  assert.equal(handlerPuts(app).length, 0);
+  assert.equal(app.nodes["publish-draft"].disabled, true);
+  const added = handlerInputs(app).slice(-6);
+  assert.deepEqual(added.map((node) => node.value), ["https://added.test/hook", "3000", "", "", "none", ""]);
+  added[1].value = "2500";
+  added[1].fire("input");
+  added[3].value = "text/plain; charset=utf-8";
+  added[3].fire("change");
+  added[4].value = "basic";
+  added[4].fire("change");
+  added[5].value = "ops/http-ref";
+  added[5].fire("input");
+  await app.submit();
+  assert.equal(handlerPuts(app).length, 0);
+  assert.equal(app.nodes["flow-status"].textContent, "Bind every declared HTTP message handler before saving.");
+  chooseDefault(app, "handler-added");
+  await app.submit();
+  assert.equal(handlerPuts(app).length, 1);
+  assert.deepEqual(savedBody.handlers[0], originalHandler);
+  assert.deepEqual(savedBody.handlers[1], { id: "handler-added", type: "http-request-reply", httpRequestReply: {
+    url: "https://added.test/hook", method: "POST", timeoutMs: 2500, contentType: "text/plain; charset=utf-8",
+    auth: { mode: "basic", secretRef: "ops/http-ref" } } });
+  assert.equal(savedBody.handlers[1].httpRequestReply.query, undefined);
+  assert.deepEqual(savedBody.routing.routes, originalRoutes);
+  assert.equal(savedBody.routing.defaultHandlerRef, "handler-added");
+  assert.equal(savedBody.routing.routes[0].handlerRef, "handler-seven");
+  assert.equal(savedBody.routing.routes[1].enabled, false);
+  assert.equal(savedBody.routing.routes[1].handlerRef, "missing");
+});
+
+test("invalid handler identity, endpoint, and duplicates are not added", async () => {
+  let puts = 0;
+  const app = start((url, options) => {
+    if (url === draftHandlerURL(7) && options.method === "PUT") { puts += 1; return reply(JSON.parse(options.body)); }
+    if (url === draftHandlerURL(7)) return reply(draftHandlerPayload("handler-seven"));
+    return linkedRoutes(url, options);
+  }, new Map(), dashboardHref);
+  await settle();
+  await app.select("draft-section", "message-handlers");
+  await settle();
+  const originalParameters = handlerInputs(app).map((node) => node.value);
+  for (const [id, endpoint] of [["legacy", "https://added.test/hook"], ["9bad", "https://added.test/hook"],
+    ["handler-new", "http://insecure.test/hook"], ["handler-new", ""],["handler-seven", "https://added.test/hook"]]) {
+    addHandler(app, id, endpoint);
+    assert.equal(handlerAddControls(app).id.value, id);
+    assert.equal(handlerAddControls(app).url.value, endpoint);
+  }
+  assert.equal(puts, 0);
+  assert.equal(handlerNodes(app, "data-handler-delete").length, 1);
+  assert.deepEqual(handlerInputs(app).map((node) => node.value), originalParameters);
+  assert.equal(app.nodes["flow-status"].textContent, "Check the HTTP message handler fields.");
+  editHandlerURL(app, "http://insecure.test/hook");
+  addHandler(app, "handler-new", "https://added.test/hook");
+  assert.equal(handlerInputs(app)[0].value, "http://insecure.test/hook");
+  assert.equal(handlerAddControls(app).url.value, "https://added.test/hook");
+  assert.equal(displayedHandlerValues(app)[0], "handler-seven");
+  assert.equal(puts, 0);
+  assert.equal(handlerNodes(app, "data-handler-delete").length, 1);
+});
+
+test("deleting a bound HTTP handler waits for another binding and keeps disabled refs", async () => {
+  const payload = draftHandlerPayload("handler-seven");
+  payload.routing.routes.push({ id: "off", enabled: false, priority: 3,
+    matchers: [{ type: "message-type", value: "binary" }], handlerRef: "handler-seven" });
+  let savedBody;
+  const app = start((url, options) => {
+    if (url === draftHandlerURL(7) && options.method === "GET") return reply(payload);
+    if (url === draftHandlerURL(7) && options.method === "PUT") {
+      savedBody = JSON.parse(options.body);
+      return reply(JSON.parse(options.body));
+    }
+    return linkedRoutes(url, options);
+  }, new Map(), dashboardHref);
+  await settle();
+  await app.select("draft-section", "message-handlers");
+  await settle();
+  const remove = handlerNodes(app, "data-handler-delete")[0];
+  assert.equal(remove.type, "button");
+  assert.equal(remove.attributes["data-handler-delete"], "handler-seven");
+  remove.fire("click");
+  assert.equal(handlerPuts(app).length, 0);
+  assert.equal(displayedHandlerValues(app)[0], "handler-seven");
+  assert.equal(app.nodes["flow-status"].textContent,
+    "Choose another HTTP message handler or the built-in legacy handler before deleting this handler.");
+  assert.equal(bindingSelects(app).find((node) => node.attributes["data-route-id"] === "route").value, "handler-seven");
+  chooseRoute(app, "route", "legacy");
+  chooseDefault(app, "legacy");
+  handlerNodes(app, "data-handler-delete")[0].fire("click");
+  assert.equal(handlerPuts(app).length, 0);
+  assert.equal(handlerNodes(app, "data-handler-delete").length, 0);
+  assert.equal(displayedHandlerValues(app).includes("handler-seven"), false);
+  await app.submit();
+  assert.equal(handlerPuts(app).length, 1);
+  assert.deepEqual(savedBody.handlers, []);
+  assert.equal(savedBody.routing.routes[0].handlerRef, "legacy");
+  assert.equal(savedBody.routing.routes[0].priority, 1);
+  assert.deepEqual(savedBody.routing.routes[0].matchers, [{ type: "message-type", value: "text" }]);
+  assert.equal(savedBody.routing.routes[1].enabled, false);
+  assert.equal(savedBody.routing.routes[1].priority, 3);
+  assert.equal(savedBody.routing.routes[1].handlerRef, "handler-seven");
+  assert.deepEqual(savedBody.routing.routes[1].matchers, [{ type: "message-type", value: "binary" }]);
+  assert.equal(savedBody.routing.defaultHandlerRef, "legacy");
+});
+
+test("removing a new HTTP handler restores a clean Draft and ignores stale controls", async () => {
+  const app = start((url, options) => {
+    if (url === draftHandlerURL(7)) return reply({ handlers: [], routing: null });
+    if (url === draftHandlerURL(6)) return reply(draftHandlerPayload("handler-six"));
+    return linkedRoutes(url, options);
+  }, new Map(), dashboardHref);
+  await settle();
+  await app.select("draft-section", "message-handlers");
+  await settle();
+  addHandler(app, "handler-new", "https://added.test/hook");
+  assert.equal(app.nodes["submit-button"].disabled, false);
+  assert.equal(app.nodes["publish-draft"].disabled, true);
+  handlerNodes(app, "data-handler-delete")[0].fire("click");
+  assert.equal(handlerPuts(app).length, 0);
+  assert.deepEqual(displayedHandlerValues(app), []);
+  assert.equal(app.nodes["submit-button"].disabled, true);
+  assert.equal(app.nodes["draft-status"].textContent, "Draft section is unchanged.");
+  assert.equal(app.nodes["message-handlers-status"].textContent, "No HTTP message handlers are configured.");
+  addHandler(app, "handler-new", "https://added.test/hook");
+  const staleAdd = handlerAddControls(app).add;
+  const staleDelete = handlerNodes(app, "data-handler-delete")[0];
+  app.navigation.autoConfirm = false;
+  const pending = app.select("draft-section", "listener");
+  assert.equal(staleDelete.disabled, true);
+  assert.equal(staleAdd.disabled, true);
+  app.nodes["confirmation-cancel"].fire("click");
+  await pending;
+  assert.equal(app.nodes["draft-section"].value, "message-handlers");
+  assert.equal(displayedHandlerValues(app)[0], "handler-new");
+  assert.equal(handlerInputs(app)[0].value, "https://added.test/hook");
+  const event = { preventDefault() { this.prevented = true; } };
+  app.windowEvents.beforeunload(event);
+  assert.equal(event.prevented, true);
+  app.navigation.autoConfirm = true;
+  await app.select("existing-draft", "6");
+  await settle();
+  staleAdd.fire("click");
+  staleDelete.fire("click");
+  assert.equal(displayedHandlerValues(app)[0], "handler-six");
+  assert.equal(handlerInputs(app)[0].value, handlerEndpoint);
+  assert.equal(handlerPuts(app).length, 0);
+  assert.equal(app.nodes["publish-draft"].disabled, false);
+  assert.ok(app.requests.every(({ options }) => options.method === "GET"));
+});
+
+test("re-adding a deleted handler id saves the new method without stale declaration fields", async () => {
+  const payload = draftHandlerPayload("handler-seven");
+  const expectedRoutes = JSON.parse(JSON.stringify(payload.routing.routes));
+  expectedRoutes[0].handlerRef = "handler-seven";
+  let savedBody;
+  const app = start((url, options) => {
+    if (url === draftHandlerURL(7) && options.method === "GET") return reply(payload);
+    if (url === draftHandlerURL(7) && options.method === "PUT") {
+      savedBody = JSON.parse(options.body);
+      return reply(JSON.parse(options.body));
+    }
+    return linkedRoutes(url, options);
+  }, new Map(), dashboardHref);
+  await settle();
+  await app.select("draft-section", "message-handlers");
+  await settle();
+  chooseRoute(app, "route", "legacy");
+  chooseDefault(app, "legacy");
+  handlerNodes(app, "data-handler-delete")[0].fire("click");
+  assert.equal(handlerPuts(app).length, 0);
+  assert.equal(handlerNodes(app, "data-handler-delete").length, 0);
+  assert.equal(displayedHandlerValues(app).includes("handler-seven"), false);
+  addHandler(app, "handler-seven", "https://rebound.test/hook", "POST");
+  assert.equal(handlerPuts(app).length, 0);
+  assert.equal(handlerNodes(app, "data-handler-delete").length, 1);
+  chooseRoute(app, "route", "handler-seven");
+  chooseDefault(app, "handler-seven");
+  await app.submit();
+  assert.equal(handlerPuts(app).length, 1);
+  assert.deepEqual(savedBody.handlers, [{ id: "handler-seven", type: "http-request-reply", httpRequestReply: {
+    url: "https://rebound.test/hook", method: "POST", timeoutMs: 3000 } }]);
+  assert.equal(savedBody.handlers[0].httpRequestReply.query, undefined);
+  assert.equal(savedBody.handlers[0].httpRequestReply.auth, undefined);
+  assert.equal(savedBody.handlers[0].httpRequestReply.contentType, undefined);
+  assert.equal(savedBody.handlers[0].httpRequestReply.accept, undefined);
+  assert.deepEqual(savedBody.routing.routes, expectedRoutes);
+  assert.equal(savedBody.routing.routes[0].priority, 1);
+  assert.deepEqual(savedBody.routing.routes[0].matchers, [{ type: "message-type", value: "text" }]);
+  assert.equal(savedBody.routing.defaultHandlerRef, "handler-seven");
+  assert.ok(app.requests.every(({ url, options }) => options.method === "GET" || options.method === "PUT" && url.endsWith("/message-handlers")));
+});
+
+function queryAddControls(app, handlerID) {
+  const nodes = handlerNodes(app, "data-query-add").filter((node) => node.attributes["data-query-handler"] === handlerID);
+  return Object.fromEntries(nodes.map((node) => [node.attributes["data-query-add"], node]));
+}
+function addQueryParameter(app, handlerID, name, value) {
+  const controls = queryAddControls(app, handlerID);
+  controls.name.value = name;
+  controls.value.value = value;
+  controls.add.fire("click");
+  return controls;
+}
+function removeQueryParameter(app, handlerID, index) {
+  const button = handlerNodes(app, "data-query-remove").find((node) =>
+    node.attributes["data-query-remove"] === handlerID && node.attributes["data-query-index"] === String(index));
+  button.fire("click");
+  return button;
+}
+
+test("fixed GET query parameters add and remove locally and save one full pair", async () => {
+  const storage = new Map();
+  const payload = draftHandlerPayload("handler-seven");
+  const other = { id: "handler-other", type: "http-request-reply", httpRequestReply: {
+    url: "https://other.test/hook", method: "POST", contentType: "text/plain; charset=utf-8",
+    accept: "application/octet-stream", timeoutMs: 400, auth: { mode: "none" } } };
+  payload.handlers.push(other);
+  payload.routing.routes.push({ id: "off", enabled: false, priority: 3,
+    matchers: [{ type: "message-type", value: "binary" }], handlerRef: "missing" });
+  payload.routing.routes.push({ id: "route-other", enabled: true, priority: 2,
+    matchers: [{ type: "message-type", value: "binary" }], handlerRef: "handler-other" });
+  const originalHandler = JSON.parse(JSON.stringify(payload.handlers[0]));
+  const originalRoutes = JSON.parse(JSON.stringify(payload.routing.routes));
+  const wide = "é".repeat(128);
+  let savedBody;
+  const app = start((url, options) => {
+    if (url === draftHandlerURL(7) && options.method === "GET") return reply(payload);
+    if (url === draftHandlerURL(7) && options.method === "PUT") {
+      savedBody = JSON.parse(options.body);
+      return reply(JSON.parse(options.body));
+    }
+    return linkedRoutes(url, options);
+  }, storage, dashboardHref);
+  await settle();
+  await app.select("draft-section", "message-handlers");
+  await settle();
+  const composer = queryAddControls(app, "handler-seven");
+  assert.equal(composer.add.type, "button");
+  assert.equal(composer.name.value, "");
+  assert.equal(composer.value.value, "");
+  assert.equal(handlerNodes(app, "data-query-remove").length, 1);
+  assert.equal(handlerNodes(app, "data-query-remove")[0].type, "button");
+  assert.equal(handlerNodes(app, "data-query-add").filter((node) => node.attributes["data-query-handler"] === "handler-other").length, 0);
+  const actionRows = (function visit(node) { return [node, ...node.children.flatMap(visit)]; })(app.nodes["message-handlers-details"]).filter((node) => node.className === "studio-action-row");
+  assert.equal(actionRows.length, 2);
+  assert.deepEqual(actionRows[0].children.map((node) => node.attributes["data-query-add"] || node.attributes["data-handler-delete"]), ["add", "handler-seven"]);
+  assert.deepEqual(actionRows[1].children.map((node) => node.attributes["data-handler-delete"]), ["handler-other"]);
+  assert.equal(handlerNodes(app, "data-query-remove").some((node) => node.attributes["data-query-remove"] === "handler-other"), false);
+  app.nodes["control-language"].fire("click");
+  assert.equal(queryAddControls(app, "handler-seven").add.textContent, "Добавить параметр запроса");
+  assert.equal(handlerNodes(app, "data-query-remove")[0].textContent, "Удалить параметр запроса");
+  app.nodes["control-language"].fire("click");
+  assert.equal(handlerPuts(app).length, 0);
+  addQueryParameter(app, "handler-seven", "wide", wide);
+  addQueryParameter(app, "handler-seven", "Tag", "north");
+  assert.equal(handlerPuts(app).length, 0);
+  assert.equal(app.nodes["submit-button"].disabled, false);
+  assert.equal(app.nodes["publish-draft"].disabled, true);
+  assert.deepEqual(handlerInputs(app).slice(5, 11).map((node) => node.value), ["tag", handlerQueryValue, "wide", wide, "Tag", "north"]);
+  assert.equal(queryAddControls(app, "handler-seven").name.value, "");
+  removeQueryParameter(app, "handler-seven", 0);
+  assert.equal(handlerPuts(app).length, 0);
+  assert.deepEqual(handlerInputs(app).slice(5, 9).map((node) => node.value), ["wide", wide, "Tag", "north"]);
+  assert.equal(handlerInputs(app)[0].value, handlerEndpoint);
+  await app.submit();
+  assert.equal(handlerPuts(app).length, 1);
+  const expected = JSON.parse(JSON.stringify(originalHandler));
+  expected.httpRequestReply.query = [{ name: "wide", value: wide }, { name: "Tag", value: "north" }];
+  assert.deepEqual(savedBody.handlers[0], expected);
+  assert.deepEqual(savedBody.handlers[1], other);
+  assert.deepEqual(savedBody.routing.routes, originalRoutes);
+  assert.equal(savedBody.routing.routes[1].enabled, false);
+  assert.equal(savedBody.routing.routes[1].handlerRef, "missing");
+  assert.equal(savedBody.routing.defaultHandlerRef, "handler-seven");
+  assert.equal(savedBody.handlers[0].httpRequestReply.method, "GET");
+  assert.equal(savedBody.handlers[1].httpRequestReply.method, "POST");
+  assert.equal(savedBody.handlers[1].httpRequestReply.contentType, "text/plain; charset=utf-8");
+  assert.ok(app.requests.every(({ url }) => !url.includes("north") && !url.includes("wide") && !url.includes(handlerQueryValue)));
+  assert.ok(!JSON.stringify([...storage.entries()]).includes("north"));
+  assert.ok(!JSON.stringify([...storage.entries()]).includes(handlerQueryValue));
+  assert.equal(app.nodes["flow-status"].textContent.includes("north"), false);
+  assert.equal(app.nodes["flow-status"].textContent.includes(wide), false);
+});
+
+test("invalid fixed query names values duplicates and extra parameters stay local", async () => {
+  let puts = 0;
+  const app = start((url, options) => {
+    if (url === draftHandlerURL(7) && options.method === "PUT") { puts += 1; return reply(JSON.parse(options.body)); }
+    if (url === draftHandlerURL(7)) return reply(draftHandlerPayload("handler-seven"));
+    return linkedRoutes(url, options);
+  }, new Map(), dashboardHref);
+  await settle();
+  await app.select("draft-section", "message-handlers");
+  await settle();
+  const original = handlerInputs(app).map((node) => node.value);
+  const wideOver = "é".repeat(128) + "a";
+  for (const [name, value] of [["9bad", "ok"], ["a".repeat(65), "ok"], ["has space", "ok"], ["tag", "duplicate"],
+    ["lane", "bad\nbad"], ["lane", "\u0000"], ["lane", "\u007f"], ["lane", "\u009f"], ["lane", "\uD800"],
+    ["lane", "a".repeat(257)], ["lane", wideOver]]) {
+    const controls = addQueryParameter(app, "handler-seven", name, value);
+    assert.equal(controls.name.value, name);
+    assert.equal(controls.value.value, value);
+    assert.equal(handlerNodes(app, "data-query-remove").length, 1);
+  }
+  assert.deepEqual(handlerInputs(app).map((node) => node.value), original);
+  assert.equal(app.nodes["flow-status"].textContent, "Check the HTTP message handler fields.");
+  assert.equal(puts, 0);
+  handlerInputs(app)[5].value = "9bad";
+  handlerInputs(app)[5].fire("input");
+  removeQueryParameter(app, "handler-seven", 0);
+  assert.equal(handlerInputs(app)[5].value, "9bad");
+  assert.equal(handlerNodes(app, "data-query-remove").length, 1);
+  assert.equal(puts, 0);
+  handlerInputs(app)[5].value = "tag";
+  handlerInputs(app)[5].fire("input");
+  assert.equal(handlerNodes(app, "data-query-remove").length, 1);
+  addQueryParameter(app, "handler-seven", "Tag", "north");
+  assert.equal(handlerNodes(app, "data-query-remove").length, 2);
+  for (let index = 0; index < 6; index++) addQueryParameter(app, "handler-seven", `n${index}`, "v");
+  assert.equal(handlerNodes(app, "data-query-remove").length, 8);
+  addQueryParameter(app, "handler-seven", "n6", "v");
+  assert.equal(handlerNodes(app, "data-query-remove").length, 8);
+  assert.equal(queryAddControls(app, "handler-seven").name.value, "n6");
+  assert.equal(puts, 0);
+  assert.equal(app.nodes["flow-status"].textContent, "Check the HTTP message handler fields.");
+  assert.equal(app.nodes["flow-status"].textContent.includes("north"), false);
+});
+
+test("stale query controls and canceled navigation do not save or leak query values", async () => {
+  const storage = new Map();
+  const app = start((url, options) => {
+    if (url === draftHandlerURL(7)) return reply(draftHandlerPayload("handler-seven"));
+    if (url === draftHandlerURL(6)) return reply(draftHandlerPayload("handler-six"));
+    return linkedRoutes(url, options);
+  }, storage, dashboardHref);
+  await settle();
+  await app.select("draft-section", "message-handlers");
+  await settle();
+  addQueryParameter(app, "handler-seven", "lane", "north");
+  assert.equal(app.nodes["submit-button"].disabled, false);
+  assert.equal(app.nodes["publish-draft"].disabled, true);
+  assert.equal(handlerPuts(app).length, 0);
+  app.navigation.autoConfirm = false;
+  const pending = app.select("draft-section", "listener");
+  assert.equal(queryAddControls(app, "handler-seven").add.disabled, true);
+  assert.equal(handlerNodes(app, "data-query-remove")[0].disabled, true);
+  app.nodes["confirmation-cancel"].fire("click");
+  await pending;
+  assert.equal(app.nodes["draft-section"].value, "message-handlers");
+  assert.deepEqual(handlerInputs(app).slice(5, 9).map((node) => node.value), ["tag", handlerQueryValue, "lane", "north"]);
+  const event = { preventDefault() { this.prevented = true; } };
+  app.windowEvents.beforeunload(event);
+  assert.equal(event.prevented, true);
+  const staleAdd = queryAddControls(app, "handler-seven").add;
+  const staleRemove = handlerNodes(app, "data-query-remove")[1];
+  app.navigation.autoConfirm = true;
+  await app.select("existing-draft", "6");
+  await settle();
+  staleAdd.fire("click");
+  staleRemove.fire("click");
+  assert.equal(displayedHandlerValues(app)[0], "handler-six");
+  assert.deepEqual(handlerInputs(app).slice(5, 7).map((node) => node.value), ["tag", handlerQueryValue]);
+  assert.equal(handlerNodes(app, "data-query-remove").length, 1);
+  assert.equal(handlerPuts(app).length, 0);
+  assert.ok(app.requests.every(({ url }) => !url.includes("north") && !url.includes(handlerQueryValue)));
+  assert.ok(!JSON.stringify([...storage.entries()]).includes("north"));
+  assert.ok(app.requests.every(({ options }) => options.method === "GET"));
+});
+
+function handlerMethodSelect(app, handlerID) {
+  return handlerNodes(app, "data-handler-method").find((node) => node.attributes["data-handler-method"] === handlerID);
+}
+function chooseHandlerMethod(app, handlerID, method) {
+  const select = handlerMethodSelect(app, handlerID);
+  select.value = method;
+  select.fire("change");
+  return select;
+}
+function handlerMethodLabel(app, handlerID) {
+  const select = handlerMethodSelect(app, handlerID);
+  const visit = (node) => [node, ...node.children.flatMap(visit)];
+  return visit(app.nodes["message-handlers-details"]).find((node) => node.children?.includes(select)).children[0];
+}
+
+test("GET query blocks method switch until every parameter is removed", async () => {
+  const storage = new Map();
+  const payload = draftHandlerPayload("handler-seven");
+  const app = start((url, options) => {
+    if (url === draftHandlerURL(7) && options.method === "GET") return reply(payload);
+    if (url === draftHandlerURL(7) && options.method === "PUT") return reply(JSON.parse(options.body));
+    return linkedRoutes(url, options);
+  }, storage, dashboardHref);
+  await settle();
+  await app.select("draft-section", "message-handlers");
+  await settle();
+  const select = handlerMethodSelect(app, "handler-seven");
+  assert.equal(select.tagName, "select");
+  assert.equal(select.value, "GET");
+  assert.equal(handlerMethodLabel(app, "handler-seven").textContent, "HTTP method");
+  assert.equal(displayedHandlerValues(app).includes("GET"), false);
+  handlerInputs(app)[5].value = "9bad";
+  handlerInputs(app)[5].fire("input");
+  chooseHandlerMethod(app, "handler-seven", "POST");
+  assert.equal(app.nodes["flow-status"].textContent, "Check the HTTP message handler fields.");
+  assert.equal(handlerInputs(app)[5].value, "9bad");
+  assert.equal(select.value, "GET");
+  handlerInputs(app)[5].value = "tag";
+  handlerInputs(app)[5].fire("input");
+  chooseHandlerMethod(app, "handler-seven", "POST");
+  assert.equal(app.nodes["flow-status"].textContent, "Remove all query parameters before switching this handler to POST.");
+  assert.equal(handlerMethodSelect(app, "handler-seven").value, "GET");
+  assert.equal(handlerNodes(app, "data-query-remove").length, 1);
+  assert.equal(displayedHandlerValues(app).includes("GET"), false);
+  assert.equal(handlerPuts(app).length, 0);
+  app.nodes["control-language"].fire("click");
+  assert.equal(handlerMethodLabel(app, "handler-seven").textContent, "Метод HTTP");
+  chooseHandlerMethod(app, "handler-seven", "POST");
+  assert.equal(app.nodes["flow-status"].textContent, "Удалите все параметры запроса, прежде чем переключать этот обработчик на POST.");
+  app.nodes["control-language"].fire("click");
+  assert.equal(handlerPuts(app).length, 0);
+  assert.equal(app.nodes["publish-draft"].disabled, false);
+  assert.ok(app.requests.every(({ options }) => options.method === "GET"));
+  assert.ok(app.requests.every(({ url }) => !url.includes(handlerQueryValue)));
+  assert.ok(!JSON.stringify([...storage.entries()]).includes(handlerQueryValue));
+  assert.equal(app.nodes["flow-status"].textContent.includes(handlerQueryValue), false);
+});
+
+test("removed query then POST switch saves one pair without query and keeps auth", async () => {
+  const payload = draftHandlerPayload("handler-seven");
+  const original = JSON.parse(JSON.stringify(payload.handlers[0]));
+  const originalRoutes = JSON.parse(JSON.stringify(payload.routing.routes));
+  let savedBody;
+  const app = start((url, options) => {
+    if (url === draftHandlerURL(7) && options.method === "GET") return reply(payload);
+    if (url === draftHandlerURL(7) && options.method === "PUT") {
+      savedBody = JSON.parse(options.body);
+      return reply(JSON.parse(options.body));
+    }
+    return linkedRoutes(url, options);
+  }, new Map(), dashboardHref);
+  await settle();
+  await app.select("draft-section", "message-handlers");
+  await settle();
+  removeQueryParameter(app, "handler-seven", 0);
+  assert.equal(handlerPuts(app).length, 0);
+  chooseHandlerMethod(app, "handler-seven", "POST");
+  assert.equal(handlerMethodSelect(app, "handler-seven").value, "POST");
+  assert.equal(displayedHandlerValues(app).includes("POST"), false);
+  assert.equal(handlerNodes(app, "data-query-add").length, 0);
+  assert.equal(app.nodes["submit-button"].disabled, false);
+  assert.equal(app.nodes["publish-draft"].disabled, true);
+  assert.equal(handlerPuts(app).length, 0);
+  const contentType = handlerInputs(app)[3];
+  contentType.value = "text/plain; charset=utf-8";
+  contentType.fire("input");
+  await app.submit();
+  assert.equal(handlerPuts(app).length, 1);
+  const expected = JSON.parse(JSON.stringify(original));
+  delete expected.httpRequestReply.query;
+  expected.httpRequestReply.method = "POST";
+  expected.httpRequestReply.contentType = "text/plain; charset=utf-8";
+  assert.deepEqual(savedBody.handlers[0], expected);
+  assert.equal(savedBody.handlers[0].httpRequestReply.query, undefined);
+  assert.deepEqual(savedBody.handlers[0].httpRequestReply.auth, { mode: "basic", secretRef: "deployment/http-ref" });
+  assert.equal(savedBody.handlers[0].httpRequestReply.url, handlerEndpoint);
+  assert.equal(savedBody.handlers[0].httpRequestReply.timeoutMs, 1200);
+  assert.equal(savedBody.handlers[0].httpRequestReply.accept, "application/json");
+  assert.deepEqual(savedBody.routing.routes, originalRoutes);
+  assert.equal(savedBody.routing.defaultHandlerRef, "handler-seven");
+  assert.ok(app.requests.every(({ url }) => !url.includes(handlerQueryValue) && !url.includes("deployment/http-ref")));
+});
+
+test("POST Content-Type blocks GET switch until cleared then one query save", async () => {
+  const storage = new Map();
+  const payload = draftHandlerPayload("handler-seven");
+  payload.handlers[0].httpRequestReply = {
+    url: handlerEndpoint, method: "POST", contentType: "text/plain; charset=utf-8",
+    accept: "application/json", timeoutMs: 1200,
+    auth: { mode: "basic", secretRef: "deployment/http-ref" },
+  };
+  const originalRoutes = JSON.parse(JSON.stringify(payload.routing.routes));
+  let savedBody;
+  const app = start((url, options) => {
+    if (url === draftHandlerURL(7) && options.method === "GET") return reply(payload);
+    if (url === draftHandlerURL(7) && options.method === "PUT") {
+      savedBody = JSON.parse(options.body);
+      return reply(JSON.parse(options.body));
+    }
+    return linkedRoutes(url, options);
+  }, storage, dashboardHref);
+  await settle();
+  await app.select("draft-section", "message-handlers");
+  await settle();
+  assert.equal(handlerNodes(app, "data-query-add").length, 0);
+  chooseHandlerMethod(app, "handler-seven", "GET");
+  assert.equal(app.nodes["flow-status"].textContent, "Clear HTTP Content-Type before switching this handler to GET.");
+  assert.equal(handlerMethodSelect(app, "handler-seven").value, "POST");
+  assert.equal(handlerInputs(app)[3].value, "text/plain; charset=utf-8");
+  assert.equal(handlerPuts(app).length, 0);
+  app.nodes["control-language"].fire("click");
+  chooseHandlerMethod(app, "handler-seven", "GET");
+  assert.equal(app.nodes["flow-status"].textContent, "Очистите заголовок Content-Type, прежде чем переключать этот обработчик на GET.");
+  app.nodes["control-language"].fire("click");
+  handlerInputs(app)[3].value = "";
+  handlerInputs(app)[3].fire("input");
+  chooseHandlerMethod(app, "handler-seven", "GET");
+  assert.equal(handlerMethodSelect(app, "handler-seven").value, "GET");
+  assert.equal(displayedHandlerValues(app).includes("GET"), false);
+  assert.equal(handlerInputs(app).some((node) => node.value === "text/plain; charset=utf-8"), false);
+  addQueryParameter(app, "handler-seven", "lane", "north");
+  assert.equal(handlerPuts(app).length, 0);
+  assert.equal(app.nodes["publish-draft"].disabled, true);
+  await app.submit();
+  assert.equal(handlerPuts(app).length, 1);
+  assert.deepEqual(savedBody.handlers[0].httpRequestReply, {
+    url: handlerEndpoint, method: "GET", accept: "application/json", timeoutMs: 1200,
+    auth: { mode: "basic", secretRef: "deployment/http-ref" },
+    query: [{ name: "lane", value: "north" }],
+  });
+  assert.equal(savedBody.handlers[0].httpRequestReply.contentType, undefined);
+  assert.deepEqual(savedBody.routing.routes, originalRoutes);
+  assert.equal(savedBody.routing.defaultHandlerRef, "handler-seven");
+  assert.ok(app.requests.every(({ url }) => !url.includes("north") && !url.includes("deployment/http-ref")));
+  assert.ok(!JSON.stringify([...storage.entries()]).includes("north"));
+  assert.equal(app.nodes["flow-status"].textContent.includes("north"), false);
+});
+
+test("method switch cancel stale controls and round trip do not save or publish", async () => {
+  const payload = draftHandlerPayload("handler-seven");
+  delete payload.handlers[0].httpRequestReply.query;
+  const app = start((url, options) => {
+    if (url === draftHandlerURL(7)) return reply(payload);
+    if (url === draftHandlerURL(6)) return reply(draftHandlerPayload("handler-six"));
+    return linkedRoutes(url, options);
+  }, new Map(), dashboardHref);
+  await settle();
+  await app.select("draft-section", "message-handlers");
+  await settle();
+  const cleanStatus = app.nodes["draft-status"].textContent;
+  chooseHandlerMethod(app, "handler-seven", "GET");
+  assert.equal(app.nodes["draft-status"].textContent, cleanStatus);
+  assert.equal(app.nodes["submit-button"].disabled, true);
+  assert.equal(handlerPuts(app).length, 0);
+  chooseHandlerMethod(app, "handler-seven", "POST");
+  assert.equal(app.nodes["draft-status"].textContent, "Unsaved Draft changes.");
+  assert.equal(app.nodes["submit-button"].disabled, false);
+  assert.equal(app.nodes["publish-draft"].disabled, true);
+  chooseHandlerMethod(app, "handler-seven", "GET");
+  assert.equal(handlerMethodSelect(app, "handler-seven").value, "GET");
+  assert.equal(app.nodes["draft-status"].textContent, "Draft section is unchanged.");
+  assert.equal(app.nodes["submit-button"].disabled, true);
+  assert.equal(handlerPuts(app).length, 0);
+  chooseHandlerMethod(app, "handler-seven", "POST");
+  app.navigation.autoConfirm = false;
+  const pending = app.select("draft-section", "listener");
+  assert.equal(handlerMethodSelect(app, "handler-seven").disabled, true);
+  app.nodes["confirmation-cancel"].fire("click");
+  await pending;
+  assert.equal(app.nodes["draft-section"].value, "message-handlers");
+  assert.equal(handlerMethodSelect(app, "handler-seven").value, "POST");
+  assert.equal(handlerPuts(app).length, 0);
+  const stale = handlerMethodSelect(app, "handler-seven");
+  app.navigation.autoConfirm = true;
+  await app.select("existing-draft", "6");
+  await settle();
+  stale.value = "GET";
+  stale.fire("change");
+  assert.equal(displayedHandlerValues(app)[0], "handler-six");
+  assert.equal(handlerMethodSelect(app, "handler-six").value, "GET");
+  assert.equal(handlerPuts(app).length, 0);
+  assert.equal(app.nodes["publish-draft"].disabled, false);
+  assert.ok(app.requests.every(({ options }) => options.method === "GET"));
+});
+
+test("empty POST content type switches to GET and back without a false save", async () => {
+  const payload = draftHandlerPayload("handler-seven");
+  payload.handlers[0].httpRequestReply.method = "POST";
+  delete payload.handlers[0].httpRequestReply.query;
+  const app = start((url, options) => {
+    if (url === draftHandlerURL(7)) return reply(payload);
+    return linkedRoutes(url, options);
+  }, new Map(), dashboardHref);
+  await settle();
+  await app.select("draft-section", "message-handlers");
+  await settle();
+  chooseHandlerMethod(app, "handler-seven", "POST");
+  assert.equal(app.nodes["submit-button"].disabled, true);
+  chooseHandlerMethod(app, "handler-seven", "GET");
+  assert.equal(handlerMethodSelect(app, "handler-seven").value, "GET");
+  assert.equal(handlerNodes(app, "data-query-add").length, 3);
+  assert.equal(queryAddControls(app, "handler-seven").add.type, "button");
+  assert.equal(app.nodes["draft-status"].textContent, "Unsaved Draft changes.");
+  chooseHandlerMethod(app, "handler-seven", "POST");
+  assert.equal(handlerMethodSelect(app, "handler-seven").value, "POST");
+  assert.equal(handlerNodes(app, "data-query-add").length, 0);
+  assert.equal(app.nodes["draft-status"].textContent, "Draft section is unchanged.");
+  assert.equal(app.nodes["submit-button"].disabled, true);
+  assert.equal(app.nodes["publish-draft"].disabled, false);
+  assert.equal(handlerPuts(app).length, 0);
+  assert.equal(handlerInputs(app)[4].value, "basic");
+  assert.equal(handlerInputs(app)[5].value, "deployment/http-ref");
+  assert.ok(app.requests.every(({ options }) => options.method === "GET"));
+});
 
 test("direct Dashboard link and fresh reload reopen exactly the requested Draft with saved values", async () => {
   const storage = new Map();
@@ -2492,4 +3777,181 @@ test("late scoped 404 from Reload cannot invalidate a Draft in a newer editor se
   assert.equal(app.nodes["existing-draft"].value, "6");
   assert.equal(app.nodes["publish-draft"].disabled, false);
   assert.doesNotMatch(app.nodes["draft-status"].textContent, /unavailable/);
+});
+
+const previewCreatedAt = "2026-01-01T12:00:00Z";
+const previewQuery = `sourcePreview=1&workspaceId=1&configurationId=2&versionId=3&createdAt=${encodeURIComponent(previewCreatedAt)}`;
+const copiedAt = "2026-02-02T03:04:05Z";
+function previewVersion(state, extra = {}) {
+  return {
+    id: 3, configurationId: 2, number: 4, state, createdAt: previewCreatedAt, updatedAt: previewCreatedAt,
+    ...extra,
+  };
+}
+function previewHandlers() {
+  return { handlers: [], routing: null };
+}
+function previewRoute(state, copy) {
+  return (url, options) => {
+    if (options.method === "GET" && String(url).split("?")[0].endsWith("/versions")) return reply([previewVersion(state)]);
+    if (options.method === "GET") return reply(previewHandlers());
+    if (options.method === "POST") return copy();
+    return reply({}, 500);
+  };
+}
+function assertPreviewShell(app) {
+  assert.equal(app.nodes["studio-editor-panel"].hidden, true);
+  assert.equal(app.nodes["studio-editor-panel"].inert, true);
+  assert.equal(app.nodes["source-preview-panel"].hidden, false);
+  assert.equal(app.nodes["result"].hidden, true);
+  assert.equal(app.nodes["submit-button"].disabled, true);
+  assert.equal(app.nodes["creation-mode"].value, "new-workspace");
+}
+function previewGets(app) {
+  return app.requests.filter((entry) => entry.options.method === "GET");
+}
+async function loadedPreview(state = "Published", copy = () => reply({
+  id: 9, configurationId: 2, number: 5, state: "Draft", createdAt: copiedAt,
+}, 201), storage) {
+  const app = start(previewRoute(state, copy), storage, `http://localhost/?${previewQuery}`);
+  await settle();
+  assert.equal(previewGets(app).length, 2);
+  assert.equal(app.requests.some((entry) => entry.options.method !== "GET" || entry.url === base), false);
+  assertPreviewShell(app);
+  assert.equal(app.nodes["source-preview-copy"].disabled, false);
+  assert.equal(app.navigationAttempts.length, 0);
+  return app;
+}
+
+for (const state of ["Published", "Archived"]) test(`Source preview reads ${state} with two GETs and copies one Draft`, async () => {
+  const app = await loadedPreview(state);
+  await app.nodes["source-preview-copy"].fire("click");
+  await settle();
+  const posts = app.requests.filter((entry) => entry.options.method === "POST");
+  assert.equal(posts.length, 1);
+  assert.match(posts[0].url, /\/api\/v1\/workspaces\/1\/configurations\/2\/versions$/);
+  assert.deepEqual(JSON.parse(posts[0].options.body), { sourceVersionId: 3 });
+  assert.equal(app.navigationAttempts.length, 1);
+  assert.equal(app.navigationAttempts[0], `http://localhost/?workspaceId=1&configurationId=2&versionId=9&createdAt=${encodeURIComponent(copiedAt)}`);
+  assert.equal(app.nodes["source-preview-copy"].disabled, true);
+  await app.nodes["source-preview-copy"].fire("click");
+  await settle();
+  assert.equal(app.requests.filter((entry) => entry.options.method === "POST").length, 1);
+});
+
+for (const query of [
+  `sourcePreview=1&sourcePreview=1&workspaceId=1&configurationId=2&versionId=3&createdAt=${encodeURIComponent(previewCreatedAt)}`,
+  `${previewQuery}&mode=existing-draft`,
+  `sourcePreview=2&workspaceId=1&configurationId=2&versionId=3&createdAt=${encodeURIComponent(previewCreatedAt)}`,
+  "sourcePreview=1",
+  `sourcePreview=1&workspaceId=0&configurationId=2&versionId=3&createdAt=${encodeURIComponent(previewCreatedAt)}`,
+  `sourcePreview=1&workspaceId=1&configurationId=2&versionId=3&createdAt=2026-01-01`,
+]) test(`Invalid source preview link makes no requests: ${query}`, async () => {
+  const app = start(() => { throw new Error("unexpected request"); }, undefined, `http://localhost/?${query}`);
+  await settle();
+  assert.equal(app.requests.length, 0);
+  assertPreviewShell(app);
+  assert.equal(app.nodes["source-preview-copy"].disabled, true);
+  assert.equal(app.nodes["source-preview-status"].textContent, "Source preview is unavailable. Return to Dashboard.");
+  assert.equal(app.navigationAttempts.length, 0);
+});
+
+test("Source preview denies a Draft state or a different createdAt without writing", async () => {
+  for (const versions of [
+    [previewVersion("Draft")],
+    [previewVersion("Published", { createdAt: "2026-01-02T12:00:00Z" })],
+    [previewVersion("Published", { configurationId: 8 })],
+  ]) {
+    const app = start((url, options) => {
+      if (options.method === "POST") return reply({ id: 9, configurationId: 2, number: 5, state: "Draft", createdAt: copiedAt }, 201);
+      if (String(url).split("?")[0].endsWith("/versions")) return reply(versions);
+      return reply(previewHandlers());
+    }, undefined, `http://localhost/?${previewQuery}`);
+    await settle();
+    assert.equal(app.requests.filter((entry) => entry.options.method === "POST").length, 0);
+    await app.nodes["source-preview-copy"].fire("click");
+    await settle();
+    assert.equal(app.requests.filter((entry) => entry.options.method === "POST").length, 0);
+    assert.equal(app.navigationAttempts.length, 0);
+    assert.equal(app.nodes["source-preview-copy"].disabled, true);
+  }
+});
+
+for (const body of [
+  { id: 3, configurationId: 2, number: 5, state: "Draft", createdAt: copiedAt },
+  { id: 9, configurationId: 2, number: 5, state: "Published", createdAt: copiedAt },
+  { id: 9, configurationId: 8, number: 5, state: "Draft", createdAt: copiedAt },
+  { id: 9, configurationId: 2, number: 5, state: "Draft", createdAt: "not-a-timestamp" },
+  {},
+]) test("Malformed source copy does not navigate or retry", async () => {
+  const app = await loadedPreview("Published", () => reply(body, 201));
+  await app.nodes["source-preview-copy"].fire("click");
+  await settle();
+  assert.equal(app.navigationAttempts.length, 0);
+  assert.equal(app.requests.filter((entry) => entry.options.method === "POST").length, 1);
+  await app.nodes["source-preview-copy"].fire("click");
+  await settle();
+  assert.equal(app.requests.filter((entry) => entry.options.method === "POST").length, 1);
+  assert.equal(app.nodes["source-preview-copy"].disabled, true);
+});
+
+test("Failed Draft navigation stays on the disabled preview", async () => {
+  const app = await loadedPreview();
+  app.navigation.fail = true;
+  await app.nodes["source-preview-copy"].fire("click");
+  await settle();
+  assert.equal(app.navigationAttempts.length, 1);
+  assert.equal(app.nodes["source-preview-status"].textContent, "Draft was created but could not open. Return to Dashboard.");
+  assert.equal(app.nodes["source-preview-copy"].disabled, true);
+  await app.nodes["source-preview-copy"].fire("click");
+  await settle();
+  assert.equal(app.requests.filter((entry) => entry.options.method === "POST").length, 1);
+});
+
+test("pagehide disposes a source preview and drops a late read or copy", async () => {
+  const pending = deferred();
+  const app = start(() => pending.promise, undefined, `http://localhost/?${previewQuery}`);
+  await settle();
+  assert.equal(previewGets(app).length >= 1, true);
+  app.windowEvents.pagehide({ persisted: true });
+  pending.resolve(reply([previewVersion("Published")]));
+  await settle();
+  await app.nodes["source-preview-copy"].fire("click");
+  await settle();
+  assert.equal(app.requests.filter((entry) => entry.options.method === "POST").length, 0);
+  assert.equal(app.navigationAttempts.length, 0);
+  assert.equal(app.nodes["source-preview-copy"].disabled, true);
+  assert.equal(app.nodes["source-preview-details"].textContent, "");
+  assert.equal(app.nodes["source-preview-status"].textContent, "Source preview closed. Return to Dashboard and open it again.");
+  assert.equal(app.nodes["creation-mode"].value, "new-workspace");
+});
+
+test("Operator resume closes source preview without opening the editor or copying", async () => {
+  const app = await loadedPreview();
+  await app.resume();
+  await settle();
+  assert.equal(app.requests.filter((entry) => entry.options.method === "POST").length, 0);
+  assert.equal(app.navigationAttempts.length, 0);
+  assert.equal(app.nodes["source-preview-copy"].disabled, true);
+  assert.equal(app.nodes["studio-editor-panel"].hidden, true);
+  assert.equal(app.nodes["source-preview-status"].textContent, "Source preview closed. Return to Dashboard and open it again.");
+  await app.nodes["source-preview-copy"].fire("click");
+  await settle();
+  assert.equal(app.requests.filter((entry) => entry.options.method === "POST").length, 0);
+});
+
+test("Source preview status labels are fixed in Russian", async () => {
+  const storage = new Map([["uwp-control-language", "ru"]]);
+  const invalid = start(() => { throw new Error("unexpected request"); }, storage, "http://localhost/?sourcePreview=1");
+  assert.equal(invalid.nodes["source-preview-status"].textContent, "Предпросмотр источника недоступен. Вернитесь в Dashboard.");
+  const failed = await loadedPreview("Archived", () => reply({
+    id: 9, configurationId: 2, number: 5, state: "Draft", createdAt: copiedAt,
+  }, 201), storage);
+  failed.navigation.fail = true;
+  await failed.nodes["source-preview-copy"].fire("click");
+  await settle();
+  assert.equal(failed.nodes["source-preview-status"].textContent, "Черновик создан, но открыть его не удалось. Вернитесь в Dashboard.");
+  const retained = await loadedPreview("Published", undefined, storage);
+  retained.windowEvents.pagehide({ persisted: true });
+  assert.equal(retained.nodes["source-preview-status"].textContent, "Предпросмотр источника закрыт. Вернитесь в Dashboard и откройте его снова.");
 });

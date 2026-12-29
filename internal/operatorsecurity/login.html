@@ -15,7 +15,13 @@
       <strong>UWP Control</strong>
       <div class="control-preferences">
         <button id="control-theme" type="button" aria-labelledby="theme-switch-light">
-          <span id="theme-switch-light" data-i18n>Switch to light theme</span>
+          <svg class="theme-sun" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
+            <circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/>
+          </svg>
+          <svg class="theme-moon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
+            <path d="M21 13.3A9 9 0 0 1 10.7 3 9 9 0 1 0 21 13.3Z"/>
+          </svg>
+          <span id="theme-switch-light" data-i18n hidden>Switch to light theme</span>
           <span id="theme-switch-dark" data-i18n hidden>Switch to dark theme</span>
         </button>
         <button id="control-language" type="button"><span id="control-language-code">EN</span></button>
@@ -25,7 +31,7 @@
       <section class="card">
         <h1 data-i18n>Operator sign-in</h1>
         {{if .Message}}<p role="alert" data-i18n>{{.Message}}</p>{{end}}
-        <form method="post" action="/login">
+        <form class="operator-signin-form" method="post" action="/login">
           <input type="hidden" name="csrf" value="{{.CSRF}}">
           <label for="operator-password" data-i18n>Operator password</label>
           <input id="operator-password" type="password" name="password" autocomplete="current-password" required>

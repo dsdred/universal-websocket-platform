@@ -118,21 +118,28 @@ func TestNewRejectsUnresolvedActiveHandlerRef(t *testing.T) {
 		Matchers:   []configurationversion.Matcher{{Type: configurationversion.MatcherTypeMessageType, Value: "text"}},
 	}}})
 
-	compiled, err := New(snapshot, map[string]message.Handler{
-		legacyHandlerRef: &handlerStub{},
-		"future":         &handlerStub{},
-	})
+	compiled, err := New(snapshot, map[string]message.Handler{legacyHandlerRef: &handlerStub{}})
 	if compiled != nil || !errors.Is(err, ErrUnresolvedHandlerRef) {
 		t.Fatalf("New() = (%#v, %v), want ErrUnresolvedHandlerRef", compiled, err)
+	}
+	future := &handlerStub{}
+	compiled, err = New(snapshot, map[string]message.Handler{legacyHandlerRef: &handlerStub{}, "future": future})
+	if err != nil || len(compiled.routes) != 1 || compiled.routes[0].handler != future {
+		t.Fatalf("New(registered) = (%#v, %v)", compiled, err)
 	}
 }
 
 func TestNewRejectsUnresolvedDefaultHandlerRef(t *testing.T) {
 	snapshot := buildRoutingSnapshot(t, &configurationversion.RoutingSettings{DefaultHandlerRef: "future"})
 
-	compiled, err := New(snapshot, map[string]message.Handler{"future": &handlerStub{}})
+	compiled, err := New(snapshot, map[string]message.Handler{legacyHandlerRef: &handlerStub{}})
 	if compiled != nil || !errors.Is(err, ErrUnresolvedHandlerRef) {
 		t.Fatalf("New() = (%#v, %v), want ErrUnresolvedHandlerRef", compiled, err)
+	}
+	future := &handlerStub{}
+	compiled, err = New(snapshot, map[string]message.Handler{"future": future})
+	if err != nil || compiled.defaultHandler == nil || compiled.defaultHandler.handler != future {
+		t.Fatalf("New(registered default) = (%#v, %v)", compiled, err)
 	}
 }
 

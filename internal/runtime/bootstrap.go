@@ -45,6 +45,8 @@ type DependencyBindings struct {
 	SecretResolver        secretresolver.Resolver
 	PrepareSecrets        func(context.Context, runtimeconfig.Snapshot) (secretresolver.Resolver, error)
 	LegacyMessageHandler  message.Handler
+	PrepareHandlers       PrepareHandlers
+	OutboundLimiter       *OutboundLimiter
 	TerminalErrorReporter func(error)
 	// DiagnosticsProducer is an optional copied capability; zero disables diagnostics.
 	// The external composition owner retains the mailbox Reader and its lifetime.
@@ -171,19 +173,15 @@ func Bootstrap(request *BootstrapRequest) BootstrapOutcome {
 	return bootstrap(request, func(snapshot runtimeconfig.Snapshot, resolver secretresolver.Resolver,
 		handler message.Handler, reportError func(error),
 	) (Host, error) {
-		return newProductionBootstrapHost(snapshot, resolver, handler, reportError,
+		host, err := newHostWithDiagnostics(snapshot, resolver, handler, nil, reportError,
 			request.Dependencies.DiagnosticsProducer)
+		if err != nil {
+			return nil, err
+		}
+		host.prepareHandlers = request.Dependencies.PrepareHandlers
+		host.outbound.process = request.Dependencies.OutboundLimiter
+		return host, nil
 	})
-}
-
-func newProductionBootstrapHost(
-	snapshot runtimeconfig.Snapshot,
-	resolver secretresolver.Resolver,
-	handler message.Handler,
-	reportError func(error),
-	producer runtimediagnostics.Producer,
-) (Host, error) {
-	return newHostWithDiagnostics(snapshot, resolver, handler, nil, reportError, producer)
 }
 
 func bootstrap(request *BootstrapRequest, factory bootstrapHostFactory) BootstrapOutcome {

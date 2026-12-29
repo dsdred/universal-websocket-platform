@@ -20,7 +20,8 @@ Universal WebSocket Platform — open-source платформа для созд�
 
 ### Configuration
 
-- Опубликованная [TASK-162](../../tasks/TASK-162-RUNTIME-MANAGEMENT.md) подключает опубликованную конфигурацию к управляемому Runtime одного узла с WSS. Для пилота требуются native execution generation и долговечные записи команд и попыток. Recovery и replacement остаются будущими этапами. См. [DP-028](../design/DP-028-managed-runtime-pilot.md).
+- [TASK-162](../../tasks/TASK-162-RUNTIME-MANAGEMENT.md), опубликованная через PR #175, поставила управляемый WSS Runtime одного узла с точными Start/Stop, долговечным статусом команд и Attempts и crash fencing. См. [DP-028](../design/DP-028-managed-runtime-pilot.md).
+- [TASK-163](../../tasks/TASK-163-RUNTIME-RECOVERY-ARCHITECTURE.md), опубликованная через PR #176, поставила ограниченный Recovery для квалифицированной SQLite v4 на локальном фиксированном NTFS или квалифицированном WSL2/ext4. Recovery согласует точные факты прошлого исполнения и сохраняет барьер при недостаточном доказательстве. Новый Attempt требует явного Start. См. [ADR-0006](../adr/0006-persistent-configuration-storage.md).
 - [TASK-161](../../tasks/TASK-161-OPERATOR-SECURITY.md) добавляет вход оператора в Control Service и автономную миграцию SQLite v2. Для локальной разработки используется HTTP на loopback. Профиль Internal Server использует HTTPS через прокси на том же узле. См. [ADR-0007](../adr/0007-operator-security.md).
 
 - [TASK-143](../../tasks/TASK-143-STYLED-CONFIRMATION-DIALOGS.md) опубликовала в PR #143 диалоги EN/RU для внутренних переходов и сброса правок Draft в Studio. Нативная защита при перезагрузке сохраняется. Приёмка Owner завершена, 6 из 6 ручных сценариев прошли на порту 18144.
@@ -36,19 +37,17 @@ Universal WebSocket Platform — open-source платформа для созд�
 - ConfigurationVersion поддерживает lifecycle create, publish и archive.
 - Metadata Listener, TLS, timeout и Authentication представлены в Configuration DSL.
 - Metadata Authentication включает настройки API Key, JWT и Basic; validation выделена в отдельный компонент.
-- Встроенный local-development Configuration Studio использует только эти
-  существующие API для одного flow create/configure/publish. Это не production
-  Admin UI: данные остаются in-memory, listener unauthenticated, Runtime не
-  управляется, а `Published` и preview WebSocket URL не выдаются за Running
-  state или доказательство reachability.
+- Первоначальный Studio использовал существующие API для create/configure/publish.
+  Профиль local-development с хранением in-memory и без аутентификации
+  ограничивался редактированием и предварительным просмотром WebSocket URL.
 
-- UWP Control добавляет встроенный GET-only `/dashboard` с общей оболочкой
-  Slate Blue и responsive-навигацией к существующему Studio. Он использует
-  существующие Workspace/Configuration/Version API и показывает только health
-  Control Service, state версий, listener settings и доступные timestamps.
-  Manual Refresh, явные unavailable/error states и safe-ID rejection сохраняют
-  trusted localhost/same-origin, unauthenticated boundary. Runtime, Connections
-  и Diagnostics не имеют HTTP GET API; Published не означает Running.
+- Первоначальный встроенный GET-only Dashboard использовал
+  Workspace/Configuration/Version API и показывал health Control Service,
+  состояние версий, параметры Listener и доступные timestamps. В нынешнем
+  защищённом Control Service TASK-161–163 добавили статус Runtime, точные
+  Start/Stop и ограниченный Recovery. Published Version и подтверждённый
+  Running Attempt — отдельные факты.
+
 - [TASK-127](../../tasks/TASK-127-UWP-CONTROL-UI.md) опубликовала этот UI:
   source `d19d7a112abc51725d0154e918c94f4793e9e265`, PR #128 merge
   `f37e523eab143ad9cec5c1281aae716d89438f5e`, source/merge tree
@@ -113,7 +112,7 @@ Universal WebSocket Platform — open-source платформа для созд�
 - [ADR-0002](../adr/0002-configuration-dsl.md) определяет ConfigurationVersion как Configuration DSL и Published source of truth.
 - [ADR-0003](../adr/0003-runtime-architecture.md) определяет компонентную модель Runtime и явный dependency injection.
 - [ARCH-001](../architecture/ARCH-001-runtime-architectural-pattern.md) фиксирует подтвержденный паттерн `Context -> Evaluation -> Decision -> Execution`, ownership, lifecycle и Boring Core.
-- Вердикт Runtime Alpha Review был **Ready with findings**. Runtime Host, lifecycle hardening, validation startup capabilities, pre-Upgrade Authentication, утверждённый Router DP-005, transactional production handoff Session и Manager-aware shutdown Host реализованы. Границы Configuration Loader и Snapshot Builder также реализованы изолированно, но production pipeline Loader-to-Builder-to-Launcher отсутствует.
+- Вердикт Runtime Alpha Review — **Ready with findings**. В scope Alpha входили Runtime Host, startup validation, pre-Upgrade Authentication, Router DP-005, transactional Session handoff и Manager-aware shutdown. Loader и Builder на тот момент были изолированы. [Пилот TASK-162](../../tasks/TASK-162-RUNTIME-MANAGEMENT.md) связывает Exact Load, Snapshot Builder и Runtime launch в своём управляемом WSS scope.
 
 ### Engineering Process
 
@@ -292,6 +291,8 @@ Beta организована как набор архитектурных эп�
 7. **Delivery:** определить semantics recipient selection, ordering, failure и backpressure до добавления Groups, Topics или broadcast.
 8. **Persistence:** определить, что сохраняется, когда Storage optional или required и как его ошибки влияют на обработку Message. Технология и API Storage не выбраны.
 
+**Следующий планируемый этап интеграций — [TASK-164, HTTP Request–Reply Handler](../../tasks/TASK-164-ARCHITECTURE-REVISION.md).** Управляемый WSS-пилот получит типизированный Handler, который выбирается существующим Routing и выполняет ограниченные HTTPS-операции к разрешённым deployment адресам. [ADR-0008](../adr/0008-http-request-reply-handler.md) фиксирует решение Owner. Реализация запланирована и требует отдельного разрешения.
+
 ### Operational Completion
 
 9. **TLS and Listener settings:** безопасно разрешать certificate references и применять TLS, handshake, read, write и idle limits.
@@ -460,9 +461,9 @@ Technical debt закрывается тестами и изменениями �
 
 Architectural debt относится к границам, которые остаются неразрешёнными или незавершёнными после production composition:
 
-- **Pipeline запуска Runtime:** Configuration Loader, Builder, Runtime
-  Launcher, Runtime Lifecycle Owner и Bootstrap существуют изолированно, но не
-  соединены в production launch flow. Draft
+- **Pipeline запуска Runtime:** TASK-162 позднее подключила этот pipeline
+  для управляемого WSS-пилота одного узла. Дальнейшие сведения об изоляции и
+  wiring относятся к ранним срезам foundations. Draft
   [DP-011](../design/DP-011-runtime-launch-pipeline-integration.md) определяет
   минимальный `PrepareStart -> Load -> Build -> Start` integration contract.
   Package Flow реализован изолированно. Draft
@@ -649,19 +650,20 @@ Architectural debt относится к границам, которые ост
   более поздний roadmap item production Admin UI; Coordinator-Accepted source
   `b8c2b8672343aefccfe03000144ebdd4df93f8ea` опубликован через PR #81
   и merged как `e9a87b5a35c880ac71444be9960876d3fbd02fbc`.
+  Последующий [пилот TASK-163](../../tasks/TASK-163-RUNTIME-RECOVERY-ARCHITECTURE.md) поставил ограниченное согласование и release для квалифицированных развёртываний. Факты о TASK-075 описывают её изолированный scope на момент поставки.
 - **Effective Listener Configuration:** применяются timeouts и одна startup-loaded
   TLS certificate/key pair. TASK-107 задаёт TLS handshake/header/request budgets
   и limitations; actual gates определяются task evidence. Certificate reload,
-  external Secret backend и Control Service activation отсутствуют.
+  external Secret backend остаются вне пилота. Переход от изолированного TLS к управляемому WSS в Control Service описан в [TASK-162](../../tasks/TASK-162-RUNTIME-MANAGEMENT.md).
 - **Operational diagnostics:** ownership ошибок и redaction должны пересекать границы компонентов без привязки компонентов к одной реализации logging.
 - **Extension boundaries:** Router, transactional handoff Session и integration shutdown Runtime реализованы; contracts Message Persistence, Delivery и Plugin всё ещё требуют focused design.
 
 TASK-001 реализует и независимо проверяет изолированный уточнённый контракт
 Draft DP-008: exact support `uwp.configuration` v1, полную private detached
 модель Snapshot и readers, полный provenance ARCH-005, section-specific
-normalization и exhaustive blocking Diagnostics. Builder не подключён к
-production launch pipeline. Design Status остаётся Draft, Implementation
-Status — Implemented.
+normalization и exhaustive blocking Diagnostics. Builder поставлен изолированно.
+Последующий управляемый пилот подключает launch pipeline в scope TASK-162.
+Design Status DP-008 остаётся Draft, Implementation Status — Implemented.
 
 Architectural debt устраняется через DP, при значимых последствиях ADR, реализацию и последующее review. MASTER_PLAN не определяет эти контракты самостоятельно.
 

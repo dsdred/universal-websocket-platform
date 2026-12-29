@@ -149,11 +149,11 @@ func (s *Service) UpdateRouting(
 		return ConfigurationVersion{}, ErrVersionNotEditable
 	}
 
-	normalized, err := s.routingValidator.Validate(routing)
+	handlers, normalized, err := normalizeMessageHandlers(s.routingValidator, version.Handlers, routing, false)
 	if err != nil {
 		return ConfigurationVersion{}, err
 	}
-
+	version.Handlers = handlers
 	version.Routing = normalized
 	version.UpdatedAt = s.now().UTC()
 	return s.repository.Update(version)
@@ -280,7 +280,7 @@ func (s *Service) Publish(ctx context.Context, workspaceID, configurationID, ver
 		return ConfigurationVersion{}, ErrVersionNotPublishable
 	}
 
-	target.Routing, err = s.routingValidator.Validate(target.Routing)
+	target.Handlers, target.Routing, err = normalizeMessageHandlers(s.routingValidator, target.Handlers, target.Routing, false)
 	if err != nil {
 		return ConfigurationVersion{}, err
 	}
